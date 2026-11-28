@@ -14,7 +14,7 @@
 html[data-theme-mode=light] .dir-tile { color: hsl(var(--h, 217) 70% 32%); background: linear-gradient(150deg, hsl(var(--h, 217) 80% 88%), hsl(var(--h, 217) 80% 95%)); }
 
 /* The hero: what it is, how much, how fresh, and the search. */
-.dir-hero { display: grid; gap: 12px; padding: 18px 0 8px; max-width: 760px; }
+.dir-hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 18px 0 8px; max-width: 760px; }
 .dir-eyebrow { display: inline-flex; align-items: center; gap: 6px; margin: 0; width: fit-content; padding: 4px 12px; border-radius: 999px; font-size: .82rem; font-weight: 700;
   color: var(--success-text, #34d399); background: color-mix(in srgb, var(--success-text, #34d399) 12%, transparent); }
 .dir-hero h1 { margin: 0; font-size: clamp(2rem, 6vw, 3.1rem); line-height: 1.05; }
@@ -24,6 +24,10 @@ html[data-theme-mode=light] .dir-tile { color: hsl(var(--h, 217) 70% 32%); backg
   background: var(--bg-secondary, #101828); border: 1px solid var(--border, rgba(255,255,255,.1)); box-shadow: 0 10px 30px -18px rgba(0,0,0,.7); }
 .dir-search:focus-within { border-color: var(--accent, #3b82f6); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent, #3b82f6) 22%, transparent); }
 .dir-search > svg { flex: none; color: var(--text-muted, #8b98ad); }
+/* 11-28 (a phone sweep): on a 360 px phone the box, the picker and Search needed 354 px and pushed the page sideways; the
+   hero's column now gives (minmax), the picker may narrow and Search takes less room. */
+.dir-search select { min-width: 0; max-width: 40%; }
+@media (max-width: 420px) { .dir-search { gap: 8px; padding-left: 12px; } .dir-search button { padding: 0 14px; } }
 .dir-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text-primary, #e6edf7); font: inherit; font-size: 1rem; outline: 0; padding: 0; }
 .dir-search button { flex: none; min-height: 44px; padding: 0 20px; border: 0; border-radius: 999px; font: inherit; font-weight: 700; color: #fff; cursor: pointer;
   background: linear-gradient(160deg, color-mix(in srgb, var(--accent, #3b82f6) 72%, #fff), var(--accent, #3b82f6) 50%, color-mix(in srgb, var(--accent, #3b82f6) 78%, #000));
@@ -65,9 +69,10 @@ html[data-theme-mode=light] .dir-count { color: hsl(var(--h, 217) 70% 38%); }
 .dir-layout { align-items: flex-start; margin-top: 8px; }
 .dir-places { position: sticky; top: calc(var(--ovnav-real-h, 52px) + 12px); }
 .dir-places > a > svg { color: hsl(var(--h, 217) 80% 72%); }
-.dir-main { min-width: 0; display: grid; gap: 14px; }
+.dir-main { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .dir-head { display: flex; align-items: center; gap: 14px; }
-.dir-head h1 { margin: 0; font-size: clamp(1.6rem, 4.5vw, 2.3rem); line-height: 1.1; }
+.dir-head > div { flex: 1 1 auto; min-width: 0; }
+.dir-head h1 { margin: 0; font-size: clamp(1.6rem, 4.5vw, 2.3rem); line-height: 1.1; overflow-wrap: break-word; }
 .dir-head p { margin: 4px 0 0; color: var(--text-secondary, #9aa8bf); }
 .dir-head.is-entry { margin-top: 10px; align-items: flex-start; }
 .dir-pages { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 18px; color: var(--text-muted, #8b98ad); }
