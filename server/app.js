@@ -17,7 +17,13 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
   app.use('/shared',require('openvibe-shared/serve').handler());
   if(auth)app.use('/auth',auth.router(express));
   app.get('/api/health',(_q,r)=>r.json({status:'ok',service:'directory'}));
-  app.get('/api/ready',(_q,r)=>r.json({status:'ok',service:'directory'}));
+  // Readiness in openvibe-shared/ready's shape (12-05: the status page counted the ad-hoc {status:'ok'} as degraded): the
+  // directory's sources list, and (optional) the people store answers.
+  const ready=require('openvibe-shared/ready').createReadiness({service:'directory',release:release.release,checks:[
+    {name:'sources',required:true,cacheMs:30000,check:()=>Array.isArray(store.list())||'the source store did not answer'},
+    {name:'people',required:false,cacheMs:30000,check:async()=>{if(!peopleStore)return require('openvibe-shared/ready').skip('people store not configured');return typeof peopleStore.ping!=='function'||(await peopleStore.ping())!==false||'people store did not answer';}},
+  ]});
+  app.get('/api/ready',ready.handler);
   app.get('/release.json',release.handler);
   const all=()=>store.list();
   const counts=()=>Object.fromEntries(Object.keys(kinds).map(k=>[k,store.list(k).length]));
