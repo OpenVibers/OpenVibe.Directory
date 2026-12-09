@@ -17,6 +17,11 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
   app.use('/shared',require('openvibe-shared/serve').handler());
   if(auth)app.use('/auth',auth.router(express));
   app.get('/api/health',(_q,r)=>r.json({status:'ok',service:'directory'}));
+  // Search Console (12-09): the old legal addresses were 404s; they move to the network's legal pages, as the footer links.
+  const LEGAL={'/privacy':'privacy','/terms':'tos','/tos':'tos','/dmca':'dmca'};
+  app.get(Object.keys(LEGAL),(q,r)=>r.redirect(301,`https://openvibe.live/${LEGAL[q.path]}`));
+  // The JSON API is for programs, not a page to list: search engines crawled it and listed it as "not indexed".
+  app.use('/api/v1',(_q,r,next)=>{r.set('X-Robots-Tag','noindex');next();});
   // Readiness in openvibe-shared/ready's shape (12-05: the status page counted the ad-hoc {status:'ok'} as degraded): the
   // directory's sources list, and (optional) the people store answers.
   const ready=require('openvibe-shared/ready').createReadiness({service:'directory',release:release.release,checks:[
