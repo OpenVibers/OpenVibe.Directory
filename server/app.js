@@ -39,7 +39,8 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
   app.get('/api/v1/kinds',(_q,r)=>r.json({kinds:Object.entries(kinds).map(([id,name])=>({id,name,count:counts()[id]})),last_checked:store.state.refreshed_at,status:store.state.status}));
   app.get('/api/v1/entries',(q,r)=>{const kind=String(q.query.kind||'');if(kind&&!kinds[kind])return r.status(400).json({error:'invalid_kind'});const page=Math.max(1,Math.min(1000,Number(q.query.page)||1)),limit=50;const rows=search(q.query.q,kind);r.json({count:rows.length,page,entries:rows.slice((page-1)*limit,page*limit)});});
   app.get('/api/v1/entries/:kind/:slug',(q,r)=>{const e=find(q.params.kind,q.params.slug);return e?r.json(e):r.status(404).json({error:'entry.not_found'});});
-  app.get('/robots.txt',(_q,r)=>r.type('text').send('User-agent: *\nAllow: /\nSitemap: https://openvibe.directory/sitemap.xml\n'));
+  // Every crawler and AI welcome, with the content signals (openvibe-shared/seo, plan-crawl-1206 item 2).
+  app.get('/robots.txt',(_q,r)=>r.type('text/plain').set('Cache-Control','public, max-age=3600').send(require('openvibe-shared/seo').robotsTxt({ sitemaps: ['https://openvibe.directory/sitemap.xml'] })));
   app.get('/llms.txt',(_q,r)=>r.type('text').send('# OpenVibe.Directory\n\nSource-linked listings with last checked dates.\n\n'+Object.entries(kinds).map(([id,name])=>`- [${name}](https://openvibe.directory/kinds/${id}): ${store.list(id).length} entries`).join('\n')+'\n\nJSON: https://openvibe.directory/api/v1/entries\n'));
   // The full text for language models (SEO-33): each directory llms.txt lists, as Markdown from its own page (11-28:
   // /llms-full.txt was a 404 to agents, tools/llms-check.js).
