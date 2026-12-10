@@ -31,11 +31,11 @@ const SHORT = { sites: 'Sites', tools: 'Tools', models: 'AI models', providers: 
 /** A moment, written in UTC for crawlers and no-script; the reader's own clock replaces it (openvibe-shared time). */
 const when = (iso, kind = 'day') => (iso ? `<time datetime="${esc(iso)}" data-ov-time="${kind}">${esc(String(iso).slice(0, 10))}</time>` : 'not yet');
 
-function page(title, body, path = '/', ld = []) {
+function page(title, body, path = '/', ld = [], { robots = 'index, follow' } = {}) {
     return shell.page({
         name: 'OpenVibe.Directory', siteName: 'OpenVibe.Directory', title,
         description: 'Directories that keep themselves current: OpenVibe sites and tools, AI models and providers, open-source projects and local places, each with its sources and the day it was last checked.',
-        canonical: `https://openvibe.directory${path}`, robots: 'index, follow', jsonLd: ld,
+        canonical: `https://openvibe.directory${path}`, robots, jsonLd: ld,
         navbar: { service: 'directory', apiBase: 'https://openvibe.network', links: [{ label: 'Directories', href: '/' }, { label: 'Your listing', href: '/people/me' }] },
         footer: { service: 'directory', variant: 'full', mount: '#ov-footer' },
         head: `<link rel="stylesheet" href="${serve.url('kit.css')}"><link rel="stylesheet" href="${serve.url('kit-layout.css')}"><link rel="stylesheet" href="${serve.url('showcase.css')}"><link rel="stylesheet" href="/directory.css">`,
@@ -140,4 +140,19 @@ function peopleForm(row) {
         + `<p id="people-result" role="status"></p><script src="/people.js" defer></script>`;
 }
 
-module.exports = { page, card, home, listing, detail, markdown, peopleForm, esc, json, entryPath, search, places, PER_PAGE };
+/**
+ * A page that is not here (12-09: the error-page walk found a bare "Not found" in plain text, no bar and no way on).
+ * The network's not-found card (openvibe-shared kit.gone) in the site's own page, the search under it; never indexed.
+ */
+const GONE = {
+    page: { title: 'Page not found', text: 'There is nothing at this address. It may have moved, or the link has a typo.' },
+    kind: { title: 'No directory by that name', text: 'That directory does not exist. Pick one from the list, or search them all.' },
+    entry: { title: 'Listing not found', text: 'This listing was removed, merged into another, or never existed. Search for what you were looking for.' },
+};
+function notFound(what = 'page') {
+    const g = GONE[what] || GONE.page;
+    const card = kit.gone({ title: g.title, text: g.text, actions: [{ href: '/', label: 'All directories' }, { href: '/people/me', label: 'Your listing' }] });
+    return page(g.title, `${card}<div class="dir-gone-search">${search()}</div>`, '/', [], { robots: 'noindex, follow' });
+}
+
+module.exports = { page, card, home, listing, detail, markdown, peopleForm, esc, json, entryPath, search, places, PER_PAGE, notFound };
