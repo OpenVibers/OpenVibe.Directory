@@ -7,7 +7,7 @@ const path = require('path');
 
 const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'directory.css'), 'utf8');
 assert.match(css, /\.dir-search > svg \{[^}]*pointer-events: none;/, 'a tap on the icon goes to the field');
-assert.match(css, /\.dir-search input \{ align-self: stretch; min-height: 44px; margin-left: -30px; padding-left: 30px; \}/, 'the field takes the pill\'s height and reaches under the icon');
-assert.match(css, /@media \(max-width: 420px\) \{ \.dir-search input \{ margin-left: -28px; padding-left: 28px; \} \}/, 'with the narrower gap on a phone');
+assert.match(css, /\.dir-search input \{ align-self: stretch; min-height: 44px; margin-left: -46px; padding-left: 46px; border-radius: 999px 0 0 999px; \}/, 'the field takes the pill\'s height and reaches its left edge, under the icon (UI note #447)');
+assert.match(css, /@media \(max-width: 420px\) \{ \.dir-search input \{ margin-left: -40px; padding-left: 40px; \} \}/, 'with the narrower padding and gap on a phone');
 assert.match(css, /@media \(pointer: coarse\) \{ \.dir-crumbs a \{[^}]*min-height: 44px; \} \}/, 'the breadcrumbs are 44 px on a touch screen');
 console.log('search-field-touch: the search field fills its pill and the breadcrumbs are 44 px: passed');
