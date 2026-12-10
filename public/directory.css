@@ -29,6 +29,12 @@ html[data-theme-mode=light] .dir-tile { color: hsl(var(--h, 217) 70% 32%); backg
 .dir-search select { min-width: 0; max-width: 40%; }
 @media (max-width: 420px) { .dir-search { gap: 8px; padding-left: 12px; } .dir-search button { padding: 0 14px; } }
 .dir-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text-primary, #e6edf7); font: inherit; font-size: 1rem; outline: 0; padding: 0; }
+/* The whole pill's left side is the field (12-09, UI note #410, Codex's 360 px walk: the field hit only 183 x 20 inside
+   a 328 x 58 pill). It takes the pill's height and reaches under the icon, which lets taps through; the words start
+   where they did. */
+.dir-search > svg { position: relative; z-index: 1; pointer-events: none; }
+.dir-search input { align-self: stretch; min-height: 44px; margin-left: -30px; padding-left: 30px; }
+@media (max-width: 420px) { .dir-search input { margin-left: -28px; padding-left: 28px; } }
 .dir-search button { flex: none; min-height: 44px; padding: 0 20px; border: 0; border-radius: 999px; font: inherit; font-weight: 700; color: #fff; cursor: pointer;
   background: linear-gradient(160deg, color-mix(in srgb, var(--accent, #3b82f6) 72%, #fff), var(--accent, #3b82f6) 50%, color-mix(in srgb, var(--accent, #3b82f6) 78%, #000));
   box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 8px 18px -10px var(--accent, #3b82f6); }
@@ -81,6 +87,8 @@ html[data-theme-mode=light] .dir-count { color: hsl(var(--h, 217) 70% 38%); }
 /* An entry. */
 .dir-crumbs { display: flex; align-items: center; gap: 6px; font-size: .9rem; color: var(--text-muted, #8b98ad); }
 .dir-crumbs a { color: var(--text-secondary, #9aa8bf); text-decoration: none; } .dir-crumbs a:hover { color: var(--text-primary, #e6edf7); }
+/* A finger's target (12-09, UI note #411: the way back to OpenVibe sites hit at 97 x 17). */
+@media (pointer: coarse) { .dir-crumbs a { display: inline-flex; align-items: center; min-height: 44px; } }
 .dir-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .dir-actions .ovk-btn { display: inline-flex; align-items: center; gap: 8px; }
 .dir-facts { display: grid; gap: 1px; margin: 0; border-radius: 16px; overflow: hidden; background: var(--border, rgba(255,255,255,.08)); border: 1px solid var(--border, rgba(255,255,255,.08)); }
