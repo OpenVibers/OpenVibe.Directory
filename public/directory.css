@@ -57,6 +57,9 @@ html[data-theme-mode=light] .dir-tile { color: hsl(var(--h, 217) 70% 32%); backg
 .dir-kind-t small { color: var(--text-secondary, #9aa8bf); line-height: 1.4; }
 .dir-count { flex: none; font: 800 1.35rem/1 'OV Brand', Nunito, Inter, sans-serif; font-variant-numeric: tabular-nums; color: hsl(var(--h, 217) 85% 75%); }
 html[data-theme-mode=light] .dir-count { color: hsl(var(--h, 217) 70% 38%); }
+/* A light hue stays light at 38% (12-13, UI note #922, Bright: the OpenVibe tools count was green at 2.90:1; 34 of 72 hues
+   were under 4.5:1 on the light card, yellow 2.43:1). Each keeps its hue with OKLCH lightness at most .5: 5:1 or better. */
+@supports (color: oklch(from red l c h)) { html[data-theme-mode=light] .dir-count { color: oklch(from hsl(var(--h, 217) 70% 38%) min(l, .5) c h); } }
 
 /* A listing card. */
 .dir-card { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 16px; text-decoration: none; color: inherit; min-width: 0;
