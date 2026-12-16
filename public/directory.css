@@ -110,3 +110,9 @@ html[data-theme-mode=light] .dir-count { color: hsl(var(--h, 217) 70% 38%); }
 .dir-form label { display: grid; gap: 6px; font-weight: 650; } .dir-form .dir-check { display: flex; align-items: center; gap: 8px; }
 @media (max-width: 860px) { .dir-layout { display: block; } .dir-places { margin-bottom: 12px; } }
 @media (prefers-reduced-motion: reduce) { .dir-kind, .dir-card { transition: none; } }
+
+
+.dir-search button { background: var(--accent-strong, var(--accent, #3b82f6)); color: var(--on-accent-strong, #fff); }
+@media (pointer: coarse) {
+  .dir-sources a { display: inline-flex; align-items: center; min-height: 44px; }
+}
