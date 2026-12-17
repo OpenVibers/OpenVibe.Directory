@@ -124,3 +124,17 @@ html[data-theme-mode=light] .dir-count { color: hsl(var(--h, 217) 70% 38%); }
 .dir-kind:focus-visible, .dir-card:focus-visible { outline: 2px solid var(--accent, #3b82f6); outline-offset: 2px; }
 /* Task 86 (12-16): seven directory tiles fill the last row at tablet widths instead of leaving Opt-in people alone (#1143, #1979, #2127). */
 @media (max-width: 1100px) { .dir-kinds > .dir-kind:last-child:nth-child(odd) { grid-column: 1 / -1; } }
+
+/* Agent-ready badges (plan-seo-agents §6): positive checks on cards, all checks with their states on an entry. */
+.dir-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.dir-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: .74rem; font-weight: 650; line-height: 1.5; border: 1px solid var(--border, rgba(255,255,255,.12)); }
+.dir-badge.is-on { color: var(--accent-light, #60a5fa); background: color-mix(in srgb, var(--accent, #3b82f6) 12%, transparent); border-color: color-mix(in srgb, var(--accent, #3b82f6) 35%, transparent); }
+.dir-badge.is-off { color: var(--text-muted, #8b98ad); }
+.dir-badge.is-unknown { color: var(--text-secondary, #9aa8bf); border-style: dashed; }
+html[data-theme-mode=light] .dir-badge.is-on { color: #1d4ed8; }
+.dir-agent-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.dir-agent-check { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 12px; background: var(--bg-secondary, #101828); }
+.dir-agent-check a { text-decoration: none; }
+.dir-agent-state { font-size: .88rem; }
+.dir-agent-check small { margin-left: auto; color: var(--text-muted, #8b98ad); }
+@media (pointer: coarse) { .dir-agent-check a { display: inline-flex; align-items: center; min-height: 44px; } }

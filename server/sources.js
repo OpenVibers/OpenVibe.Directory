@@ -1,5 +1,6 @@
 'use strict';
 const {XMLParser} = require('fast-xml-parser');
+const {attachAgentReady}=require('./agent-ready');
 const URLS = Object.freeze({
   sites: 'https://openvibe.network/api/frame?host=openvibe.network',
   tools: 'https://openvibe.tools/api/v1/tools',
@@ -60,9 +61,20 @@ const parsers={sites,tools,models,projects,businesses};
 // parse held the event loop 560 ms on every refresh, for ~160 businesses that change slowly; and api.openstreetmap.org's
 // map call is not for repeated bulk downloads. After a good fetch it waits this long; a failed one is tried again next time.
 const EVERY=Object.freeze({businesses:6*60*60*1000});
-function createStore({fetchImpl=fetch,now=()=>new Date(),intervalMs=10*60*1000}={}){
+function createStore({fetchImpl=fetch,now=()=>new Date(),intervalMs=10*60*1000,agentProbe=attachAgentReady}={}){
   const state={entries:new Map(Object.keys(kinds).map(k=>[k,[]])),status:{},refreshed_at:null};
-  let pending=null, timer=null;
+  const agentCache=new Map();
+  let pending=null, timer=null, agentPending=null;
+  // Agent-ready probes run after the listings are refreshed, never holding up readiness or a source refresh.
+  function scheduleAgentProbes(){
+    // Tests that boot the real app with the default fetch stay offline and fast; a stub fetch or production probes.
+    if(fetchImpl===fetch&&process.env.NODE_ENV==='test')return Promise.resolve();
+    const entries=[...state.entries.values()].flat();
+    const run=(agentPending||Promise.resolve()).catch(()=>{}).then(()=>agentProbe(entries,{fetchImpl,cache:agentCache,now})).catch(()=>{});
+    agentPending=run;
+    run.finally(()=>{if(agentPending===run)agentPending=null;});
+    return run;
+  }
   async function refresh(){
     if(pending)return pending;
     pending=(async()=>{
@@ -83,6 +95,9 @@ function createStore({fetchImpl=fetch,now=()=>new Date(),intervalMs=10*60*1000}=
           state.status[kind]={ok:true,last_checked:checked,count:entries.length};
         }catch(err){state.status[kind]={ok:false,last_checked:checked,count:state.entries.get(kind).length,error:String(err.message).slice(0,100)};}
       }));
+      // Agent-ready checks for sites and tools: an honest probe of the public MCP, llms.txt and twin URLs,
+      // cached per URL for six hours; it runs behind the listings and never blocks readiness or a source refresh.
+      if(typeof agentProbe==='function')scheduleAgentProbes();
       state.refreshed_at=checked;
       return state;
     })().finally(()=>{pending=null;});
@@ -91,6 +106,7 @@ function createStore({fetchImpl=fetch,now=()=>new Date(),intervalMs=10*60*1000}=
   function start(){if(!timer){void refresh();timer=setInterval(()=>{void refresh();},intervalMs);timer.unref?.();}}
   function stop(){if(timer)clearInterval(timer);timer=null;}
   function list(kind){return kind?state.entries.get(kind)||[]:[...state.entries.values()].flat();}
-  return {state,refresh,start,stop,list};
+  const agentReady=()=>agentPending||Promise.resolve();
+  return {state,refresh,start,stop,list,agentReady};
 }
 module.exports={URLS,kinds,sites,tools,models,projects,businesses,createStore,EVERY};

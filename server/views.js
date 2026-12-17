@@ -61,7 +61,7 @@ function card(e) {
         + (e.kind === 'sites' && appIcon(e.id) ? `<span class="dir-app" aria-hidden="true">${appIcon(e.id)}</span>`
             : `<span class="dir-tile" aria-hidden="true">${e.kind === 'businesses' || e.kind === 'people' || e.kind === 'projects' ? `<b>${esc(String(e.name).trim().charAt(0).toUpperCase())}</b>` : g(k.glyph, 20)}</span>`)
         + `<span class="dir-card-t"><b>${esc(e.name)}</b>${e.description ? `<small>${esc(e.description)}</small>` : ''}`
-        + `<span class="dir-meta">${sub ? `<em>${esc(sub)}</em>` : ''}<span>${g('check', 13)}Checked ${when(e.last_checked)}</span></span></span></a>`;
+        + `<span class="dir-meta">${sub ? `<em>${esc(sub)}</em>` : ''}<span>${g('check', 13)}Checked ${when(e.last_checked)}</span></span>${agentBadges(e)}</span></a>`;
 }
 
 /** The directories as places: a side column on a computer, fixed tabs on a phone (kit-layout .ov-places). */
@@ -88,6 +88,25 @@ function home(kinds, counts, entries, q = '') {
         + `<section class="dir-sec" aria-labelledby="dir-recent"><div class="dir-sec-head"><h2 id="dir-recent">Recently checked</h2><a href="/search?q=">See everything</a></div>`
         + `<div class="dir-rail" data-ov-peek>${newest.slice(0, 16).map(card).join('')}</div></section>`
         + `<section class="dir-sec dir-claim"><span class="dir-tile is-big" style="--h:48" aria-hidden="true">${g('user', 26)}</span><div><h2>List yourself, on your terms</h2><p>Choose your name, a line about you and a website. Nothing else is shown, and you can take it down at any time.</p></div><a class="ovk-btn ovk-btn--primary" href="/people/me">Your listing</a></section>`;
+}
+
+const AGENT_LABELS = { mcp: ['MCP discovery', 'MCP'], llms: ['llms.txt', 'llms.txt'], twin: ['Markdown twin', 'Markdown twin'] };
+/** The three agent-ready checks of an entry, each with its dated observation; an unknown stays null, never false. */
+function agentChecks(e) {
+    const a = e && e.agent;
+    if (!a || typeof a !== 'object') return [];
+    return Object.entries(AGENT_LABELS).map(([key, [label, short]]) => {
+        const c = a[key] && typeof a[key] === 'object' ? a[key] : { present: a[key] };
+        const present = c.present === true ? true : c.present === false ? false : null;
+        return { key, label, short, present, checked_at: c.checked_at || a.checked_at || null, url: c.url || null };
+    });
+}
+function agentState(present) { return present === true ? 'found' : present === false ? 'not found' : 'not verified'; }
+/** Positive badges only on cards: a check that did not answer is not claimed either way here. */
+function agentBadges(e) {
+    const on = agentChecks(e).filter((c) => c.present === true);
+    if (!on.length) return '';
+    return `<span class="dir-badges" aria-label="Agent-ready">${on.map((c) => `<span class="dir-badge is-on" data-agent="${esc(c.key)}">${esc(c.short)}</span>`).join('')}</span>`;
 }
 
 const PER_PAGE = 60;
@@ -121,13 +140,16 @@ function detail(e) {
         + `<header class="dir-head is-entry" style="--h:${k.hue}"><span class="dir-tile is-big" aria-hidden="true">${g(k.glyph, 28)}</span><div><h1>${esc(e.name)}</h1>${e.description ? `<p>${esc(e.description)}</p>` : ''}</div></header>`
         + `<div class="dir-actions">${e.website ? `<a class="ovk-btn ovk-btn--primary" href="${esc(e.website)}" rel="noopener">${g('open', 16)}Open the website</a>` : ''}<a class="ovk-btn" href="https://openvibe.help/tickets/new?site=directory&amp;about=${encodeURIComponent(entryPath(e))}">Report a problem</a></div>`
         + `<section class="dir-sec"><h2>The facts</h2><dl class="dir-facts">${rows.map(([dt, dd]) => `<div><dt>${esc(dt)}</dt><dd>${dd}</dd></div>`).join('')}</dl></section>`
+        + (agentChecks(e).length ? `<section class="dir-sec" aria-labelledby="dir-agent-h"><h2 id="dir-agent-h">Agent-ready</h2><p class="dir-fine">Checked live from the public site: MCP discovery, llms.txt and a Markdown twin. A check that did not answer stays “not verified”, never a no.</p><ul class="dir-agent-list">${agentChecks(e).map((c) => `<li class="dir-agent-check">${c.url ? `<a href="${esc(c.url)}" rel="noopener"><span class="dir-badge ${c.present === true ? 'is-on' : c.present === false ? 'is-off' : 'is-unknown'}" data-agent="${esc(c.key)}">${esc(c.label)}</span></a>` : `<span class="dir-badge ${c.present === true ? 'is-on' : c.present === false ? 'is-off' : 'is-unknown'}" data-agent="${esc(c.key)}">${esc(c.label)}</span>`}<span class="dir-agent-state">${esc(agentState(c.present))}</span>${c.checked_at ? `<small>checked ${when(c.checked_at, 'datetime')}</small>` : ''}</li>`).join('')}</ul></section>` : '')
         + `<section class="dir-sec"><h2>Where they came from</h2><ul class="dir-sources">${e.sources.map((s) => `<li>${g('link', 16)}<a href="${esc(s.url)}" rel="noopener">${esc(s.url.replace(/^https:\/\//, ''))}</a><small>checked ${when(s.checked_at)}</small></li>`).join('')}</ul>`
         + `${e.osm_attribution ? `<p class="dir-fine">${esc(e.osm_attribution)} · <a href="https://www.openstreetmap.org/copyright">Licence and attribution</a></p>` : ''}`
         + `<p class="dir-fine">As data: <a href="/api/v1/entries/${esc(e.kind)}/${encodeURIComponent(e.slug)}">JSON</a> · <a href="${entryPath(e)}" type="text/markdown">Markdown</a> (ask for text/markdown)</p></section>`;
 }
 
 function markdown(e) {
-    return `# ${e.name}\n\n${e.description}\n\nKind: ${e.kind}\nLast checked: ${e.last_checked}\n${e.website ? `Website: ${e.website}\n` : ''}${e.phone ? `Business-published phone: ${e.phone}\n` : ''}\nSources:\n${e.sources.map((s) => `- ${s.url} (checked ${s.checked_at})`).join('\n')}\n`;
+    const checks = agentChecks(e);
+    const agent = checks.length ? `Agent-ready:\n${checks.map((c) => `- ${c.label}: ${agentState(c.present)}${c.url ? ` (${c.url})` : ''}${c.checked_at ? `, checked ${c.checked_at}` : ''}`).join('\n')}\n\n` : '';
+    return `# ${e.name}\n\n${e.description}\n\nKind: ${e.kind}\nLast checked: ${e.last_checked}\n${e.website ? `Website: ${e.website}\n` : ''}${e.phone ? `Business-published phone: ${e.phone}\n` : ''}\n${agent}Sources:\n${e.sources.map((s) => `- ${s.url} (checked ${s.checked_at})`).join('\n')}\n`;
 }
 
 function peopleForm(row) {
