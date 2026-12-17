@@ -1,6 +1,8 @@
 'use strict';
+const crypto=require('node:crypto');
 const express=require('express');
 const path=require('node:path');
+const seo=require('openvibe-shared/seo');
 const {createStore,kinds}=require('./sources');
 const v=require('./views');
 const {createAuth,writeGuard}=require('./people');
@@ -46,7 +48,7 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
   app.get('/api/v1/entries/:kind/:slug',(q,r)=>{const e=find(q.params.kind,q.params.slug);return e?r.json(e):r.status(404).json({error:'entry.not_found'});});
   // Every crawler and AI welcome, with the content signals (openvibe-shared/seo, plan-crawl-1206 item 2).
   app.get('/robots.txt',(_q,r)=>r.type('text/plain').set('Cache-Control','public, max-age=3600').send(require('openvibe-shared/seo').robotsTxt({ sitemaps: ['https://openvibe.directory/sitemap.xml'] })));
-  app.get('/llms.txt',(_q,r)=>r.type('text').send('# OpenVibe.Directory\n\nSource-linked listings with last checked dates.\n\n'+Object.entries(kinds).map(([id,name])=>`- [${name}](https://openvibe.directory/kinds/${id}): ${store.list(id).length} entries`).join('\n')+'\n\nJSON: https://openvibe.directory/api/v1/entries\n'));
+  app.get('/llms.txt',(_q,r)=>r.type('text').send('# OpenVibe.Directory\n\nSource-linked listings with last checked dates.\n\n'+Object.entries(kinds).map(([id,name])=>`- [${name}](https://openvibe.directory/kinds/${id}): ${store.list(id).length} entries`).join('\n')+'\n\nFeeds: RSS https://openvibe.directory/feed.xml · Atom https://openvibe.directory/feed.atom\n\nJSON: https://openvibe.directory/api/v1/entries\n'));
   // The full text for language models (SEO-33): each directory llms.txt lists, as Markdown from its own page (11-28:
   // /llms-full.txt was a 404 to agents, tools/llms-check.js).
   app.get('/llms-full.txt',(_q,r)=>{
@@ -55,6 +57,32 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
     r.type('text').set('Cache-Control','public, max-age=3600').send(seo.llmsFull({site:{name:'OpenVibe.Directory',url:'https://openvibe.directory'},summary:'Source-linked listings with last checked dates.',sections,maxBytes:900000}));
   });
   app.get('/sitemap.xml',(_q,r)=>{const paths=['/',...Object.keys(kinds).map(k=>`/kinds/${k}`),...all().map(v.entryPath)];r.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+paths.map(p=>`<url><loc>https://openvibe.directory${v.esc(p)}</loc></url>`).join('')+'</urlset>');});
+  // The newest public listings, as RSS and Atom through openvibe-shared/seo.feedXml.
+  const isPublicEntry=(e)=>Boolean(e&&e.name&&e.kind&&kinds[e.kind]&&e.hidden!==true&&e.visible!==false&&e.private!==true&&!['draft','hidden','private'].includes(String(e.status||'').toLowerCase()));
+  const feedItems=()=>all().filter(isPublicEntry).sort((a,b)=>String(b.last_checked||'').localeCompare(String(a.last_checked||''))).slice(0,50).map(e=>({
+    title:String(e.name).slice(0,160),
+    link:`https://openvibe.directory${v.entryPath(e)}`,
+    guid:`urn:openvibe.directory:${e.kind}:${e.id}`,
+    description:String(e.description||`${e.name} in ${kinds[e.kind]}.`).replace(/\s+/g,' ').trim().slice(0,500),
+    ...(e.last_checked?{published:e.last_checked,updated:e.last_checked}:{}),
+  }));
+  const sendFeed=(q,r,format)=>{
+    const xml=seo.feedXml({
+      title:'OpenVibe.Directory: newest listings',
+      link:'https://openvibe.directory/',
+      description:'The newest public listings on OpenVibe.Directory, with their sources and last checked dates.',
+      language:'en',
+      selfUrl:`https://openvibe.directory/feed.${format==='rss'?'xml':'atom'}`,
+      items:feedItems(),
+    },{format});
+    const etag=`"${crypto.createHash('sha256').update(xml).digest('hex').slice(0,32)}"`;
+    r.type(format==='rss'?'application/rss+xml':'application/atom+xml').set('Cache-Control','public, max-age=300').set('ETag',etag);
+    const inm=q.headers['if-none-match'];
+    if(inm&&String(inm).split(',').some(t=>t.trim()===etag||t.trim()===`W/${etag}`))return r.status(304).end();
+    return r.send(xml);
+  };
+  app.get('/feed.xml',(q,r)=>sendFeed(q,r,'rss'));
+  app.get('/feed.atom',(q,r)=>sendFeed(q,r,'atom'));
   app.get('/',auth?auth.optionalAuth():(_q,_r,next)=>next(),(q,r)=>{
     r.set('Cache-Control','private, no-store');r.vary('Accept');r.vary('Cookie');
     const browser=/\btext\/html\b/.test(q.get('accept')||'')&&!CRAWLER.test(q.get('user-agent')||'');
