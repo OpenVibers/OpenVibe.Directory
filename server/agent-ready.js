@@ -97,8 +97,9 @@ function createGuardedFetch({ requestImpl = https.request, lookup = safeLookup }
                 finish(reject, err);
             };
             const deadline = Object.assign(new Error('probe deadline exceeded'), { code: 'ETIMEDOUT' });
+            // Keep the deadline timer referenced until settlement (cleanup clears it), so a hanging DNS lookup or
+            // socket cannot let Node exit before the probe promise settles.
             timer = setTimeout(() => fail(deadline), Math.max(1, timeoutMs));
-            timer.unref?.();
             if (signal) {
                 onAbort = () => fail(signal.reason || Object.assign(new Error('probe aborted'), { code: 'ABORT_ERR' }));
                 signal.addEventListener('abort', onAbort, { once: true });
@@ -112,7 +113,6 @@ function createGuardedFetch({ requestImpl = https.request, lookup = safeLookup }
                     answered = true;
                     callback(Object.assign(new Error('dns deadline exceeded'), { code: 'ETIMEDOUT' }));
                 }, left);
-                dnsTimer.unref?.();
                 try {
                     lookup(hostname, options, (err, address, family) => {
                         if (answered) return;
