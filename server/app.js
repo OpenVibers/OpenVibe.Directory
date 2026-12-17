@@ -4,6 +4,7 @@ const path=require('node:path');
 const {createStore,kinds}=require('./sources');
 const v=require('./views');
 const {createAuth,writeGuard}=require('./people');
+const descriptor=require('./agent-descriptor');
 // Crawlers and AI agents (the same list as openvibe-shared seo.isCrawler, 4.333.0): ChatGPT-User, Google-Extended and
 // meta-externalagent carry no "bot" and were sent to silent sign-in (the network SEO pass, 11-21).
 const CRAWLER=/bot|crawl|spider|slurp|archiver|headless|preview|facebookexternalhit|embedly|gptbot|chatgpt-user|oai-searchbot|claude|anthropic|perplexity|ccbot|google-extended|applebot|amazonbot|meta-external|bytespider|youbot|cohere-ai|diffbot|yandex|baiduspider|petalbot|ahrefs|semrush/i;
@@ -13,6 +14,8 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
   const release=require('openvibe-shared/release').createRelease({service:'directory',root:path.join(__dirname,'..')});
   require('openvibe-shared/metrics').instrument(app,{service:'directory',release:release.release});
   app.use((_q,r,next)=>{r.set('X-Content-Type-Options','nosniff');r.set('Referrer-Policy','strict-origin-when-cross-origin');next();});
+  // Discover the public read API without changing the established HTML and Markdown routes.
+  require('openvibe-shared/agent-layer').mount(app,{descriptor,auto:false});
   app.use(express.static(path.join(__dirname,'../public')));
   app.use('/shared',require('openvibe-shared/serve').handler());
   if(auth)app.use('/auth',auth.router(express));
@@ -46,7 +49,7 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
   app.get('/api/v1/entries/:kind/:slug',(q,r)=>{const e=find(q.params.kind,q.params.slug);return e?r.json(e):r.status(404).json({error:'entry.not_found'});});
   // Every crawler and AI welcome, with the content signals (openvibe-shared/seo, plan-crawl-1206 item 2).
   app.get('/robots.txt',(_q,r)=>r.type('text/plain').set('Cache-Control','public, max-age=3600').send(require('openvibe-shared/seo').robotsTxt({ sitemaps: ['https://openvibe.directory/sitemap.xml'] })));
-  app.get('/llms.txt',(_q,r)=>r.type('text').send('# OpenVibe.Directory\n\nSource-linked listings with last checked dates.\n\n'+Object.entries(kinds).map(([id,name])=>`- [${name}](https://openvibe.directory/kinds/${id}): ${store.list(id).length} entries`).join('\n')+'\n\nJSON: https://openvibe.directory/api/v1/entries\n'));
+  app.get('/llms.txt',(_q,r)=>r.type('text').send('# OpenVibe.Directory\n\nSource-linked listings with last checked dates.\n\n'+Object.entries(kinds).map(([id,name])=>`- [${name}](https://openvibe.directory/kinds/${id}): ${store.list(id).length} entries`).join('\n')+'\n\nJSON: '+descriptor.home+descriptor.api+'\nAgent descriptor: '+descriptor.home+'/.well-known/agent.json\n'));
   // The full text for language models (SEO-33): each directory llms.txt lists, as Markdown from its own page (11-28:
   // /llms-full.txt was a 404 to agents, tools/llms-check.js).
   app.get('/llms-full.txt',(_q,r)=>{
