@@ -71,6 +71,18 @@ test('public discovery describes only served Directory endpoints', async () => {
         }
         const llms = await (await get('/llms.txt')).text();
         assert.ok(llms.includes(manifest.home + '/.well-known/agent.json'));
+        for (const p of ['/index.md', '/kinds/sites.md', '/entries/sites/fixture.md']) {
+            const twin = await get(p);
+            assert.equal(twin.status, 200, p);
+            assert.match(twin.headers.get('content-type'), /^text\/markdown/);
+            assert.ok((await twin.text()).length > 20, p);
+        }
+        const kindNeg = await get('/kinds/sites', { headers: { accept: 'text/markdown' } });
+        assert.equal(kindNeg.status, 200);
+        assert.match(kindNeg.headers.get('content-type'), /^text\/markdown/);
+        const homeNeg = await get('/', { headers: { accept: 'text/markdown' } });
+        assert.equal(homeNeg.status, 200);
+        assert.match(homeNeg.headers.get('content-type'), /^text\/markdown/);
         assert.equal((await get('/.well-known/agent.json', { method: 'POST' })).status, 404);
     } finally {
         server.close();
