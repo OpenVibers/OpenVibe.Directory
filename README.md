@@ -1,6 +1,6 @@
 # OpenVibe.Directory
 
-Site: [openvibe.directory](https://openvibe.directory) · API: [api/v1/kinds](https://openvibe.directory/api/v1/kinds) · Discovery: [/llms.txt](https://openvibe.directory/llms.txt)
+Site: [openvibe.directory](https://openvibe.directory) · API: [docs](https://openvibe.directory/docs) and [OpenAPI](https://openvibe.directory/openapi.json) · Discovery: [/llms.txt](https://openvibe.directory/llms.txt) and [agent descriptor](https://openvibe.directory/.well-known/agent.json)
 
 Source-linked directories for OpenVibe sites and tools, AI models and providers, open-source projects, and local businesses from OpenStreetMap. Every entry has a source and a last checked date. Public sources are refreshed at startup and every six hours; a failed source keeps its last successful in-memory snapshot and exposes the failure in `/api/v1/kinds`.
 
@@ -12,5 +12,5 @@ The opt-in people table is created at startup through `DATABASE_DIRECT_URL` (own
 
 <!-- versions:start -->
 - openvibe-sdk: v0.216.0
-- openvibe-shared: v4.461.0
+- openvibe-shared: v4.462.0
 <!-- versions:end -->

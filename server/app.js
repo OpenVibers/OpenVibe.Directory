@@ -1,11 +1,13 @@
 'use strict';
 const crypto=require('node:crypto');
 const express=require('express');
-const path=require('node:path');
 const seo=require('openvibe-shared/seo');
+const path=require('node:path');
 const {createStore,kinds}=require('./sources');
 const v=require('./views');
 const {createAuth,writeGuard}=require('./people');
+const descriptor=require('./agent-descriptor');
+const openapi=require('./public-openapi');
 // Crawlers and AI agents (the same list as openvibe-shared seo.isCrawler, 4.333.0): ChatGPT-User, Google-Extended and
 // meta-externalagent carry no "bot" and were sent to silent sign-in (the network SEO pass, 11-21).
 const CRAWLER=/bot|crawl|spider|slurp|archiver|headless|preview|facebookexternalhit|embedly|gptbot|chatgpt-user|oai-searchbot|claude|anthropic|perplexity|ccbot|google-extended|applebot|amazonbot|meta-external|bytespider|youbot|cohere-ai|diffbot|yandex|baiduspider|petalbot|ahrefs|semrush/i;
@@ -15,6 +17,8 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
   const release=require('openvibe-shared/release').createRelease({service:'directory',root:path.join(__dirname,'..')});
   require('openvibe-shared/metrics').instrument(app,{service:'directory',release:release.release});
   app.use((_q,r,next)=>{r.set('X-Content-Type-Options','nosniff');r.set('Referrer-Policy','strict-origin-when-cross-origin');next();});
+  // Discover the public read API without changing the established HTML and Markdown routes.
+  require('openvibe-shared/agent-layer').mount(app,{descriptor,auto:false});
   app.use(express.static(path.join(__dirname,'../public')));
   app.use('/shared',require('openvibe-shared/serve').handler());
   if(auth)app.use('/auth',auth.router(express));
@@ -36,6 +40,10 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
   const counts=()=>Object.fromEntries(Object.keys(kinds).map(k=>[k,store.list(k).length]));
   const find=(kind,slug)=>store.list(kind).find(e=>e.slug===slug);
   const search=(q,kind)=>{const terms=String(q||'').toLowerCase().trim().slice(0,120);const rows=kind?store.list(kind):all();return !terms?rows:rows.filter(e=>`${e.name} ${e.description} ${e.kind} ${e.group||''} ${e.provider||''} ${(e.topics||[]).join(' ')}`.toLowerCase().includes(terms));};
+  const twin=(html,path)=>require('openvibe-shared/agent-layer').markdownTwin({html,canonical:`https://openvibe.directory${path}`});
+  const wantsMarkdown=(q,named=false)=>named||String(q.query.format||'')==='markdown'||q.accepts(['html','text/markdown'])==='text/markdown';
+  const homeHtml=()=>v.page('Directories',v.home(kinds,counts(),all()),'/',[{'@context':'https://schema.org','@type':'WebSite',name:'OpenVibe.Directory',url:'https://openvibe.directory/',potentialAction:{'@type':'SearchAction',target:'https://openvibe.directory/search?q={search_term_string}','query-input':'required name=search_term_string'}}]);
+  const kindHtml=(kind,page)=>v.page(kinds[kind],v.listing(kind,kinds[kind],store.list(kind),'',{page,counts:counts(),kinds}),`/kinds/${kind}`);
   const subject=q=>q.user&&typeof q.user.subject_id==='string'&&q.user.subject_id.startsWith('usr_')?q.user.subject_id:null;
   const signedIn=(q,r,next)=>{if(!auth||!peopleStore)return r.status(503).json({error:'people.unavailable'});return auth.requireAuth()(q,r,()=>subject(q)?next():r.status(403).json({error:'identity.invalid'}));};
   const handle=fn=>(q,r,next)=>Promise.resolve(fn(q,r)).catch(next);
@@ -46,9 +54,19 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
   app.get('/api/v1/kinds',(_q,r)=>r.json({kinds:Object.entries(kinds).map(([id,name])=>({id,name,count:counts()[id]})),last_checked:store.state.refreshed_at,status:store.state.status}));
   app.get('/api/v1/entries',(q,r)=>{const kind=String(q.query.kind||'');if(kind&&!kinds[kind])return r.status(400).json({error:'invalid_kind'});const page=Math.max(1,Math.min(1000,Number(q.query.page)||1)),limit=50;const rows=search(q.query.q,kind);r.json({count:rows.length,page,entries:rows.slice((page-1)*limit,page*limit)});});
   app.get('/api/v1/entries/:kind/:slug',(q,r)=>{const e=find(q.params.kind,q.params.slug);return e?r.json(e):r.status(404).json({error:'entry.not_found'});});
+  app.get(descriptor.openapi,(_q,r)=>r.set('Cache-Control','public, max-age=3600').json(openapi));
+  app.get(descriptor.docs,(_q,r)=>r.set('Cache-Control','public, max-age=3600').send(v.page('Directory API',`
+    <article class="ov-card"><h1>Directory API</h1>
+    <p>Search public, source-linked listings and see when each entry was last checked. These reads do not require an account or token.</p>
+    <h2>Read listings</h2><ul>
+    <li><a href="/api/v1/kinds"><code>GET /api/v1/kinds</code></a> lists the directory kinds, counts and the last refresh.</li>
+    <li><a href="/api/v1/entries?kind=sites&amp;page=1"><code>GET /api/v1/entries</code></a> lists up to 50 entries per page. Use <code>kind</code> to select a directory and <code>q</code> to search. <code>count</code> counts all matches, not just the current page.</li>
+    <li><code>GET /api/v1/entries/{kind}/{slug}</code> reads one listing. Reuse the kind and slug from the search response.</li>
+    </ul><p>Entries include the source URLs and their checked dates. A missing entry returns 404; an unknown kind in a search returns 400.</p>
+    <p><a href="${descriptor.openapi}">OpenAPI description</a> · <a href="/.well-known/agent.json">Agent descriptor</a></p></article>`,descriptor.docs)));
   // Every crawler and AI welcome, with the content signals (openvibe-shared/seo, plan-crawl-1206 item 2).
   app.get('/robots.txt',(_q,r)=>r.type('text/plain').set('Cache-Control','public, max-age=3600').send(require('openvibe-shared/seo').robotsTxt({ sitemaps: ['https://openvibe.directory/sitemap.xml'] })));
-  app.get('/llms.txt',(_q,r)=>r.type('text').send('# OpenVibe.Directory\n\nSource-linked listings with last checked dates.\n\n'+Object.entries(kinds).map(([id,name])=>`- [${name}](https://openvibe.directory/kinds/${id}): ${store.list(id).length} entries`).join('\n')+'\n\nFeeds: RSS https://openvibe.directory/feed.xml · Atom https://openvibe.directory/feed.atom\n\nJSON: https://openvibe.directory/api/v1/entries\n'));
+  app.get('/llms.txt',(_q,r)=>r.type('text').send('# OpenVibe.Directory\n\nSource-linked listings with last checked dates.\n\n'+Object.entries(kinds).map(([id,name])=>`- [${name}](https://openvibe.directory/kinds/${id}): ${store.list(id).length} entries`).join('\n')+'\n\nFeeds: RSS https://openvibe.directory/feed.xml · Atom https://openvibe.directory/feed.atom\n\nJSON: '+descriptor.home+descriptor.api+'\nAPI docs: '+descriptor.home+descriptor.docs+'\nOpenAPI: '+descriptor.home+descriptor.openapi+'\nAgent descriptor: '+descriptor.home+'/.well-known/agent.json\n'));
   // The full text for language models (SEO-33): each directory llms.txt lists, as Markdown from its own page (11-28:
   // /llms-full.txt was a 404 to agents, tools/llms-check.js).
   app.get('/llms-full.txt',(_q,r)=>{
@@ -56,7 +74,7 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
     const sections=Object.entries(kinds).map(([id,name])=>({title:name,url:`/kinds/${id}`,body:twin({html:v.page(name,v.listing(id,name,store.list(id),'',{counts:counts(),kinds}),`/kinds/${id}`),canonical:`https://openvibe.directory/kinds/${id}`}).replace(/^---[\s\S]*?\n---\n/,'').trim()}));
     r.type('text').set('Cache-Control','public, max-age=3600').send(seo.llmsFull({site:{name:'OpenVibe.Directory',url:'https://openvibe.directory'},summary:'Source-linked listings with last checked dates.',sections,maxBytes:900000}));
   });
-  app.get('/sitemap.xml',(_q,r)=>{const paths=['/',...Object.keys(kinds).map(k=>`/kinds/${k}`),...all().map(v.entryPath)];r.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+paths.map(p=>`<url><loc>https://openvibe.directory${v.esc(p)}</loc></url>`).join('')+'</urlset>');});
+  app.get('/sitemap.xml',(_q,r)=>{const paths=['/',descriptor.docs,...Object.keys(kinds).map(k=>`/kinds/${k}`),...all().map(v.entryPath)];r.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+paths.map(p=>`<url><loc>https://openvibe.directory${v.esc(p)}</loc></url>`).join('')+'</urlset>');});
   // The newest public listings, as RSS and Atom through openvibe-shared/seo.feedXml.
   const isPublicEntry=(e)=>Boolean(e&&e.name&&e.kind&&kinds[e.kind]&&e.hidden!==true&&e.visible!==false&&e.private!==true&&!['draft','hidden','private'].includes(String(e.status||'').toLowerCase()));
   const feedItems=()=>all().filter(isPublicEntry).sort((a,b)=>String(b.last_checked||'').localeCompare(String(a.last_checked||''))).slice(0,50).map(e=>({
@@ -85,14 +103,25 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
   app.get('/feed.atom',(q,r)=>sendFeed(q,r,'atom'));
   app.get('/',auth?auth.optionalAuth():(_q,_r,next)=>next(),(q,r)=>{
     r.set('Cache-Control','private, no-store');r.vary('Accept');r.vary('Cookie');
+    if(wantsMarkdown(q))return r.type('text/markdown; charset=utf-8').send(twin(homeHtml(),'/'));
     const browser=/\btext\/html\b/.test(q.get('accept')||'')&&!CRAWLER.test(q.get('user-agent')||'');
     const guest=/(?:^|;\s*)ov_sso_hint=guest(?:;|$)/.test(q.get('cookie')||'');
     if(auth&&!q.user&&browser&&!guest&&q.query.sso!=='none')return r.redirect(302,'/auth/login?silent=1');
-    return r.send(v.page('Directories',v.home(kinds,counts(),all()),'/',[{'@context':'https://schema.org','@type':'WebSite',name:'OpenVibe.Directory',url:'https://openvibe.directory/',potentialAction:{'@type':'SearchAction',target:'https://openvibe.directory/search?q={search_term_string}','query-input':'required name=search_term_string'}}]));
+    return r.send(homeHtml());
   });
+  app.get('/index.md',(q,r)=>{r.vary('Accept');r.type('text/markdown; charset=utf-8').set('Cache-Control','public, max-age=300').send(twin(homeHtml(),'/'));});
   app.get('/search',(q,r)=>{const kind=String(q.query.kind||'');if(kind&&!kinds[kind])return r.status(404).send(v.notFound('kind'));const term=String(q.query.q||'').slice(0,120);const rows=search(term,kind).slice(0,1200);r.send(v.page('Search directory',v.listing(kind||'all','Search directory',rows,term,{page:q.query.page,counts:counts(),kinds}),`/search?q=${encodeURIComponent(term)}`));});
-  app.get('/kinds/:kind',(q,r)=>{const kind=q.params.kind;if(!kinds[kind])return r.status(404).send(v.notFound('kind'));r.send(v.page(kinds[kind],v.listing(kind,kinds[kind],store.list(kind),'',{page:q.query.page,counts:counts(),kinds}),q.path));});
-  app.get('/entries/:kind/:slug',(q,r)=>{const e=find(q.params.kind,q.params.slug);if(!e)return r.status(404).send(v.notFound('entry'));r.vary('Accept');if(q.accepts(['html','text/markdown'])==='text/markdown')return r.type('text/markdown').send(v.markdown(e));r.send(v.page(e.name,v.detail(e),q.path,[{'@context':'https://schema.org','@type':e.kind==='businesses'?'LocalBusiness':e.kind==='people'?'Person':'Thing',name:e.name,description:e.description,url:`https://openvibe.directory${q.path}`,dateModified:e.last_checked,sameAs:e.sources.map(s=>s.url)}]));});
+  app.get('/kinds/:kind',(q,r)=>{
+    const raw=q.params.kind;const named=raw.endsWith('.md');const kind=named?raw.slice(0,-3):raw;if(!kinds[kind])return r.status(404).send(v.notFound('kind'));
+    r.vary('Accept');if(wantsMarkdown(q,named))return r.type('text/markdown; charset=utf-8').send(twin(kindHtml(kind,q.query.page),`/kinds/${kind}`));
+    r.send(kindHtml(kind,q.query.page));
+  });
+  app.get('/entries/:kind/:slug',(q,r)=>{
+    const named=q.params.slug.endsWith('.md');const slug=named?q.params.slug.slice(0,-3):q.params.slug;const e=find(q.params.kind,slug);if(!e)return r.status(404).send(v.notFound('entry'));
+    r.vary('Accept');const path=`/entries/${e.kind}/${encodeURIComponent(e.slug)}`;
+    if(wantsMarkdown(q,named))return r.type('text/markdown; charset=utf-8').send(v.markdown(e));
+    r.send(v.page(e.name,v.detail(e),path,[{'@context':'https://schema.org','@type':e.kind==='businesses'?'LocalBusiness':e.kind==='people'?'Person':'Thing',name:e.name,description:e.description,url:`https://openvibe.directory${path}`,dateModified:e.last_checked,sameAs:e.sources.map(s=>s.url)}]));
+  });
   // A browser gets the not-found page in the site's own frame; other clients the short text.
   app.use((q,r)=>/\btext\/html\b/.test(q.get('accept')||'')?r.status(404).send(v.notFound('page')):r.status(404).type('text').send('Not found'));
   store.start();
