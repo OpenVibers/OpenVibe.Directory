@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { createStore, URLS } = require('../server/sources');
 const { createApp } = require('../server/app');
-const { probe, validProbeUrl, MAX_BYTES, readCapped, validMcp, validLlms } = require('../server/agent-ready');
+const { probe, probeSite, validProbeUrl, MAX_BYTES, readCapped, validMcp, validLlms, createGuardedFetch } = require('../server/agent-ready');
 
 const res = (status, type, body) => ({
     ok: status >= 200 && status < 300, status,
@@ -101,6 +101,53 @@ test('guards egress, refuses redirects, caps bytes and validates MCP and llms.tx
     assert.equal(oversized.present, false);
     assert.equal(oversized.reason, 'too_large');
     assert.equal((await readCapped({ ok: true, status: 200, headers: { get: () => 'text/plain' }, body: new ReadableStream({ start(c) { c.enqueue(Buffer.alloc(MAX_BYTES + 10)); c.close(); } }) })).truncated, true);
+});
+
+test('Markdown fallback that cannot be checked stays not verified; deadlines cover DNS and body reads', async () => {
+    const now = () => new Date('2026-12-17T09:00:00.000Z');
+    const fallbackTimeout = async (url) => {
+        if (url === 'https://twintimeout.test/') return res(200, 'text/html; charset=utf-8', '<!doctype html><html><body>No markdown</body></html>');
+        if (url === 'https://twintimeout.test/index.md') throw new Error('timed out');
+        if (url === 'https://twintimeout.test/.well-known/mcp.json' || url === 'https://twintimeout.test/llms.txt') return res(404, 'text/plain', 'missing');
+        return res(404, 'text/plain', 'missing');
+    };
+    const undecided = await probeSite('https://twintimeout.test/', { fetchImpl: fallbackTimeout, now, cache: new Map() });
+    assert.equal(undecided.twin.present, null, 'negative Accept plus timed-out .md fallback is not verified, not a no');
+    const fallbackNo = async (url) => url === 'https://twintimeout.test/' ? res(200, 'text/html', '<html></html>') : res(404, 'text/plain', 'missing');
+    const absent = await probeSite('https://twintimeout.test/', { fetchImpl: fallbackNo, now, cache: new Map() });
+    assert.equal(absent.twin.present, false, 'both attempts confirmed absent is not found');
+
+    let destroyed = 0;
+    const hanging = createGuardedFetch({
+        requestImpl: () => ({ on() { return this; }, end() {}, destroy() { destroyed++; } }),
+        lookup: () => { /* never answers: the overall deadline still ends it */ },
+    });
+    const t0 = Date.now();
+    await assert.rejects(() => hanging('https://slow.test/llms.txt', { timeoutMs: 80 }), (e) => e.code === 'ETIMEDOUT' || /deadline|timed out/i.test(e.message));
+    assert.ok(Date.now() - t0 < 1500, 'absolute deadline covers DNS');
+    assert.ok(destroyed >= 1, 'request is destroyed at the deadline');
+
+    let bodyDestroyed = 0;
+    const dripping = createGuardedFetch({
+        requestImpl: (opts, cb) => {
+            const handlers = {};
+            const incoming = { statusCode: 200, headers: {}, on(name, fn) { handlers[name] = fn; return incoming; }, destroy() { bodyDestroyed++; } };
+            const req = { on() { return req; }, end() { setTimeout(() => { cb(incoming); handlers.data?.(Buffer.from('x')); }, 5); }, destroy() {} };
+            return req;
+        },
+        lookup: () => {},
+    });
+    const t1 = Date.now();
+    await assert.rejects(() => dripping('https://body.test/llms.txt', { timeoutMs: 80 }), (e) => e.code === 'ETIMEDOUT' || /deadline|timed out/i.test(e.message));
+    assert.ok(Date.now() - t1 < 1500, 'absolute deadline covers a slow body');
+    assert.ok(bodyDestroyed >= 1, 'response is destroyed at the deadline');
+
+    const controller = new AbortController();
+    const stopped = createGuardedFetch({ requestImpl: () => ({ on() { return this; }, end() {}, destroy() { destroyed++; } }), lookup: () => {} });
+    const started = Date.now();
+    setTimeout(() => controller.abort(new Error('cancelled')), 20);
+    await assert.rejects(() => stopped('https://slow.test/llms.txt', { timeoutMs: 5000, signal: controller.signal }), /cancelled|aborted|abort/i);
+    assert.ok(Date.now() - started < 1000, 'external abort signal stops the request');
 });
 
 test('store refresh attaches dated agent-ready checks and pages show them honestly', async () => {

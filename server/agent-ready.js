@@ -74,48 +74,97 @@ function responseLike(status, headers, body, truncated = false) {
  * The production transport: an https GET to a checked public address, with openvibe-shared/egress's safeLookup
  * pinned for the socket, redirects never followed, and the body read only up to maxBytes (then the socket is
  * destroyed and the answer is marked truncated, so an oversized file can never earn a badge).
+ *
+ * One absolute deadline (timeoutMs) covers DNS, connect and the whole body read, not just idle time between
+ * chunks, and an external AbortSignal is honoured. The request/response are destroyed as soon as it fires.
  */
-function guardedFetch(rawUrl, { headers = {}, timeoutMs = TIMEOUT_MS, maxBytes = MAX_BYTES } = {}) {
-    return new Promise((resolve, reject) => {
-        if (!validProbeUrl(rawUrl)) return reject(Object.assign(new Error('egress refused'), { code: 'EGRESS_DENIED' }));
-        const u = new URL(rawUrl);
-        let done = false;
-        const finish = (fn, v) => { if (!done) { done = true; fn(v); } };
-        const req = https.request({
-            hostname: u.hostname,
-            port: u.port || 443,
-            path: `${u.pathname}${u.search}`,
-            method: 'GET',
-            headers,
-            agent: false,
-            lookup: safeLookup,
-            servername: net.isIP(u.hostname) ? undefined : u.hostname,
-        }, (res) => {
-            const chunks = [];
-            let size = 0;
-            if (Number(res.headers && res.headers['content-length']) > maxBytes) {
-                res.destroy();
-                finish(resolve, responseLike(res.statusCode || 0, res.headers, Buffer.alloc(0), true));
-                return;
-            }
-            res.on('data', (chunk) => {
+function createGuardedFetch({ requestImpl = https.request, lookup = safeLookup } = {}) {
+    return function guarded(rawUrl, { headers = {}, timeoutMs = TIMEOUT_MS, maxBytes = MAX_BYTES, signal } = {}) {
+        return new Promise((resolve, reject) => {
+            if (!validProbeUrl(rawUrl)) return reject(Object.assign(new Error('egress refused'), { code: 'EGRESS_DENIED' }));
+            if (signal && signal.aborted) return reject(signal.reason || Object.assign(new Error('probe aborted'), { code: 'ABORT_ERR' }));
+            const u = new URL(rawUrl);
+            let done = false, req = null, res = null, timer = null, onAbort = null;
+            const cleanup = () => {
+                if (timer) { clearTimeout(timer); timer = null; }
+                if (signal && onAbort) { signal.removeEventListener('abort', onAbort); onAbort = null; }
+            };
+            const finish = (fn, value) => { if (done) return; done = true; cleanup(); fn(value); };
+            const fail = (err) => {
                 if (done) return;
-                size += chunk.length;
-                if (size > maxBytes) {
-                    res.destroy();
-                    finish(resolve, responseLike(res.statusCode || 0, res.headers, Buffer.alloc(0), true));
-                    return;
+                try { if (res && typeof res.destroy === 'function') res.destroy(); } catch { /* already gone */ }
+                try { if (req && typeof req.destroy === 'function') req.destroy(); } catch { /* already gone */ }
+                finish(reject, err);
+            };
+            const deadline = Object.assign(new Error('probe deadline exceeded'), { code: 'ETIMEDOUT' });
+            timer = setTimeout(() => fail(deadline), Math.max(1, timeoutMs));
+            timer.unref?.();
+            if (signal) {
+                onAbort = () => fail(signal.reason || Object.assign(new Error('probe aborted'), { code: 'ABORT_ERR' }));
+                signal.addEventListener('abort', onAbort, { once: true });
+            }
+            const started = Date.now();
+            const boundedLookup = (hostname, options, callback) => {
+                let answered = false;
+                const left = Math.max(1, timeoutMs - (Date.now() - started));
+                const dnsTimer = setTimeout(() => {
+                    if (answered) return;
+                    answered = true;
+                    callback(Object.assign(new Error('dns deadline exceeded'), { code: 'ETIMEDOUT' }));
+                }, left);
+                dnsTimer.unref?.();
+                try {
+                    lookup(hostname, options, (err, address, family) => {
+                        if (answered) return;
+                        answered = true;
+                        clearTimeout(dnsTimer);
+                        callback(err, address, family);
+                    });
+                } catch (err) {
+                    if (!answered) { answered = true; clearTimeout(dnsTimer); callback(err); }
                 }
-                chunks.push(chunk);
-            });
-            res.on('end', () => finish(resolve, responseLike(res.statusCode || 0, res.headers, Buffer.concat(chunks))));
-            res.on('error', (err) => finish(reject, err));
+            };
+            try {
+                req = requestImpl({
+                    hostname: u.hostname,
+                    port: u.port || 443,
+                    path: `${u.pathname}${u.search}`,
+                    method: 'GET',
+                    headers,
+                    agent: false,
+                    lookup: boundedLookup,
+                    servername: net.isIP(u.hostname) ? undefined : u.hostname,
+                }, (incoming) => {
+                    res = incoming;
+                    const chunks = [];
+                    let size = 0;
+                    if (Number(incoming.headers && incoming.headers['content-length']) > maxBytes) {
+                        incoming.destroy();
+                        finish(resolve, responseLike(incoming.statusCode || 0, incoming.headers, Buffer.alloc(0), true));
+                        return;
+                    }
+                    incoming.on('data', (chunk) => {
+                        if (done) return;
+                        size += chunk.length;
+                        if (size > maxBytes) {
+                            incoming.destroy();
+                            finish(resolve, responseLike(incoming.statusCode || 0, incoming.headers, Buffer.alloc(0), true));
+                            return;
+                        }
+                        chunks.push(chunk);
+                    });
+                    incoming.on('end', () => finish(resolve, responseLike(incoming.statusCode || 0, incoming.headers, Buffer.concat(chunks))));
+                    incoming.on('error', (err) => finish(reject, err));
+                });
+            } catch (err) {
+                return fail(err);
+            }
+            req.on('error', (err) => finish(reject, err));
+            req.end();
         });
-        req.setTimeout(timeoutMs, () => req.destroy(Object.assign(new Error('probe timed out'), { code: 'ETIMEDOUT' })));
-        req.on('error', (err) => finish(reject, err));
-        req.end();
-    });
+    };
 }
+const guardedFetch = createGuardedFetch();
 
 /** Read a fetch-like response with the same byte cap; a streamed body is cancelled as soon as it passes the cap. */
 async function readCapped(res, maxBytes = MAX_BYTES) {
@@ -249,6 +298,7 @@ async function probeSite(website, { fetchImpl = guardedFetch, cache = new Map(),
             if (alt !== url) {
                 const second = await get(c.key, alt);
                 if (second.present === true) value = second;
+                else if (second.present === null) value = { ...second, url: value.url || url, reason: 'fallback_unverified' };
             }
         }
         result[c.key] = value;
@@ -268,4 +318,4 @@ async function attachAgentReady(entries, { fetchImpl = guardedFetch, cache = new
     return entries;
 }
 
-module.exports = { TTL, TIMEOUT_MS, MAX_BYTES, CHECKS, httpsOrigin, urlFor, twinFallback, validProbeUrl, guardedFetch, readCapped, validMcp, validLlms, probe, probeSite, attachAgentReady };
+module.exports = { TTL, TIMEOUT_MS, MAX_BYTES, CHECKS, httpsOrigin, urlFor, twinFallback, validProbeUrl, createGuardedFetch, guardedFetch, readCapped, validMcp, validLlms, probe, probeSite, attachAgentReady };
