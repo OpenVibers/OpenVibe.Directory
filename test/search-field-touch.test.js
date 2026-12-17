@@ -10,4 +10,5 @@ assert.match(css, /\.dir-search > svg \{[^}]*pointer-events: none;/, 'a tap on t
 assert.match(css, /\.dir-search input \{ align-self: stretch; min-height: 44px; margin-left: -46px; padding-left: 46px; border-radius: 999px 0 0 999px; \}/, 'the field takes the pill\'s height and reaches its left edge, under the icon (UI note #447)');
 assert.match(css, /@media \(max-width: 420px\) \{ \.dir-search input \{ margin-left: -40px; padding-left: 40px; \} \}/, 'with the narrower padding and gap on a phone');
 assert.match(css, /@media \(pointer: coarse\) \{ \.dir-crumbs a \{[^}]*min-height: 44px; \} \}/, 'the breadcrumbs are 44 px on a touch screen');
-console.log('search-field-touch: the search field fills its pill and the breadcrumbs are 44 px: passed');
+assert.match(css, /\.dir-fine a \{[^}]*min-height: 44px; min-width: 44px;[^}]*\}/, 'entry JSON/Markdown controls are 44 px touch targets');
+console.log('search-field-touch: the search field fills its pill, the breadcrumbs and entry format controls are 44 px: passed');

@@ -38,6 +38,10 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
   const counts=()=>Object.fromEntries(Object.keys(kinds).map(k=>[k,store.list(k).length]));
   const find=(kind,slug)=>store.list(kind).find(e=>e.slug===slug);
   const search=(q,kind)=>{const terms=String(q||'').toLowerCase().trim().slice(0,120);const rows=kind?store.list(kind):all();return !terms?rows:rows.filter(e=>`${e.name} ${e.description} ${e.kind} ${e.group||''} ${e.provider||''} ${(e.topics||[]).join(' ')}`.toLowerCase().includes(terms));};
+  const twin=(html,path)=>require('openvibe-shared/agent-layer').markdownTwin({html,canonical:`https://openvibe.directory${path}`});
+  const wantsMarkdown=(q,named=false)=>named||String(q.query.format||'')==='markdown'||q.accepts(['html','text/markdown'])==='text/markdown';
+  const homeHtml=()=>v.page('Directories',v.home(kinds,counts(),all()),'/',[{'@context':'https://schema.org','@type':'WebSite',name:'OpenVibe.Directory',url:'https://openvibe.directory/',potentialAction:{'@type':'SearchAction',target:'https://openvibe.directory/search?q={search_term_string}','query-input':'required name=search_term_string'}}]);
+  const kindHtml=(kind,page)=>v.page(kinds[kind],v.listing(kind,kinds[kind],store.list(kind),'',{page,counts:counts(),kinds}),`/kinds/${kind}`);
   const subject=q=>q.user&&typeof q.user.subject_id==='string'&&q.user.subject_id.startsWith('usr_')?q.user.subject_id:null;
   const signedIn=(q,r,next)=>{if(!auth||!peopleStore)return r.status(503).json({error:'people.unavailable'});return auth.requireAuth()(q,r,()=>subject(q)?next():r.status(403).json({error:'identity.invalid'}));};
   const handle=fn=>(q,r,next)=>Promise.resolve(fn(q,r)).catch(next);
@@ -71,14 +75,25 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
   app.get('/sitemap.xml',(_q,r)=>{const paths=['/',descriptor.docs,...Object.keys(kinds).map(k=>`/kinds/${k}`),...all().map(v.entryPath)];r.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+paths.map(p=>`<url><loc>https://openvibe.directory${v.esc(p)}</loc></url>`).join('')+'</urlset>');});
   app.get('/',auth?auth.optionalAuth():(_q,_r,next)=>next(),(q,r)=>{
     r.set('Cache-Control','private, no-store');r.vary('Accept');r.vary('Cookie');
+    if(wantsMarkdown(q))return r.type('text/markdown; charset=utf-8').send(twin(homeHtml(),'/'));
     const browser=/\btext\/html\b/.test(q.get('accept')||'')&&!CRAWLER.test(q.get('user-agent')||'');
     const guest=/(?:^|;\s*)ov_sso_hint=guest(?:;|$)/.test(q.get('cookie')||'');
     if(auth&&!q.user&&browser&&!guest&&q.query.sso!=='none')return r.redirect(302,'/auth/login?silent=1');
-    return r.send(v.page('Directories',v.home(kinds,counts(),all()),'/',[{'@context':'https://schema.org','@type':'WebSite',name:'OpenVibe.Directory',url:'https://openvibe.directory/',potentialAction:{'@type':'SearchAction',target:'https://openvibe.directory/search?q={search_term_string}','query-input':'required name=search_term_string'}}]));
+    return r.send(homeHtml());
   });
+  app.get('/index.md',(q,r)=>{r.vary('Accept');r.type('text/markdown; charset=utf-8').set('Cache-Control','public, max-age=300').send(twin(homeHtml(),'/'));});
   app.get('/search',(q,r)=>{const kind=String(q.query.kind||'');if(kind&&!kinds[kind])return r.status(404).send(v.notFound('kind'));const term=String(q.query.q||'').slice(0,120);const rows=search(term,kind).slice(0,1200);r.send(v.page('Search directory',v.listing(kind||'all','Search directory',rows,term,{page:q.query.page,counts:counts(),kinds}),`/search?q=${encodeURIComponent(term)}`));});
-  app.get('/kinds/:kind',(q,r)=>{const kind=q.params.kind;if(!kinds[kind])return r.status(404).send(v.notFound('kind'));r.send(v.page(kinds[kind],v.listing(kind,kinds[kind],store.list(kind),'',{page:q.query.page,counts:counts(),kinds}),q.path));});
-  app.get('/entries/:kind/:slug',(q,r)=>{const e=find(q.params.kind,q.params.slug);if(!e)return r.status(404).send(v.notFound('entry'));r.vary('Accept');if(q.accepts(['html','text/markdown'])==='text/markdown')return r.type('text/markdown').send(v.markdown(e));r.send(v.page(e.name,v.detail(e),q.path,[{'@context':'https://schema.org','@type':e.kind==='businesses'?'LocalBusiness':e.kind==='people'?'Person':'Thing',name:e.name,description:e.description,url:`https://openvibe.directory${q.path}`,dateModified:e.last_checked,sameAs:e.sources.map(s=>s.url)}]));});
+  app.get('/kinds/:kind',(q,r)=>{
+    const raw=q.params.kind;const named=raw.endsWith('.md');const kind=named?raw.slice(0,-3):raw;if(!kinds[kind])return r.status(404).send(v.notFound('kind'));
+    r.vary('Accept');if(wantsMarkdown(q,named))return r.type('text/markdown; charset=utf-8').send(twin(kindHtml(kind,q.query.page),`/kinds/${kind}`));
+    r.send(kindHtml(kind,q.query.page));
+  });
+  app.get('/entries/:kind/:slug',(q,r)=>{
+    const named=q.params.slug.endsWith('.md');const slug=named?q.params.slug.slice(0,-3):q.params.slug;const e=find(q.params.kind,slug);if(!e)return r.status(404).send(v.notFound('entry'));
+    r.vary('Accept');const path=`/entries/${e.kind}/${encodeURIComponent(e.slug)}`;
+    if(wantsMarkdown(q,named))return r.type('text/markdown; charset=utf-8').send(v.markdown(e));
+    r.send(v.page(e.name,v.detail(e),path,[{'@context':'https://schema.org','@type':e.kind==='businesses'?'LocalBusiness':e.kind==='people'?'Person':'Thing',name:e.name,description:e.description,url:`https://openvibe.directory${path}`,dateModified:e.last_checked,sameAs:e.sources.map(s=>s.url)}]));
+  });
   // A browser gets the not-found page in the site's own frame; other clients the short text.
   app.use((q,r)=>/\btext\/html\b/.test(q.get('accept')||'')?r.status(404).send(v.notFound('page')):r.status(404).type('text').send('Not found'));
   store.start();
