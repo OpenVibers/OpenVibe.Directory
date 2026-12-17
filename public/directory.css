@@ -116,3 +116,6 @@ html[data-theme-mode=light] .dir-count { color: hsl(var(--h, 217) 70% 38%); }
 @media (pointer: coarse) {
   .dir-sources a { display: inline-flex; align-items: center; min-height: 44px; }
 }
+
+/* Task 86 (12-16): seven directory tiles fill the last row at tablet widths instead of leaving Opt-in people alone (#1143, #1979, #2127). */
+@media (max-width: 1100px) { .dir-kinds > .dir-kind:last-child:nth-child(odd) { grid-column: 1 / -1; } }
