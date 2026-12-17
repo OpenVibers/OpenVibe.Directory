@@ -24,7 +24,12 @@ test('public discovery describes only served Directory endpoints', async () => {
         assert.equal(manifest.id, 'directory');
         assert.match(manifest.purpose, /source-linked/);
         assert.deepEqual(manifest.policy.auth, ['none']);
-        assert.ok(!('mcp' in manifest));
+        assert.deepEqual(manifest.mcp, { transport: 'streamable-http', url: 'https://openvibe.services/mcp' });
+        const mcp = await get('/.well-known/mcp.json');
+        assert.equal(mcp.status, 200);
+        const mcpCard = await mcp.json();
+        assert.equal(mcpCard.site, 'openvibe.directory');
+        assert.ok(mcpCard.servers.some((s) => s.url === 'https://openvibe.services/mcp' && s.transport === 'streamable-http'));
         const docsUrl = new URL(manifest.docs);
         const specUrl = new URL(manifest.openapi);
         assert.equal(docsUrl.origin, manifest.home);
