@@ -85,13 +85,17 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
     ...(e.last_checked?{published:e.last_checked,updated:e.last_checked}:{}),
   }));
   const sendFeed=(q,r,format)=>{
+    const items=feedItems();
+    const updated=items.reduce((max,it)=>{const d=it.updated||it.published;const t=d?Date.parse(d):NaN;return Number.isFinite(t)&&(!max||t>Date.parse(max))?new Date(t).toISOString():max;},null)||'1970-01-01T00:00:00.000Z';
     const xml=seo.feedXml({
       title:'OpenVibe.Directory: newest listings',
       link:'https://openvibe.directory/',
       description:'The newest public listings on OpenVibe.Directory, with their sources and last checked dates.',
       language:'en',
+      publisher:{name:'OpenVibe.Directory',url:'https://openvibe.directory/'},
+      updated,
       selfUrl:`https://openvibe.directory/feed.${format==='rss'?'xml':'atom'}`,
-      items:feedItems(),
+      items,
     },{format});
     const etag=`"${crypto.createHash('sha256').update(xml).digest('hex').slice(0,32)}"`;
     r.type(format==='rss'?'application/rss+xml':'application/atom+xml').set('Cache-Control','public, max-age=300').set('ETag',etag);
