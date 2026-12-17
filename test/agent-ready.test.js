@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { createStore, URLS } = require('../server/sources');
 const { createApp } = require('../server/app');
-const { probe } = require('../server/agent-ready');
+const { probe, validProbeUrl, MAX_BYTES, readCapped, validMcp, validLlms } = require('../server/agent-ready');
 
 const res = (status, type, body) => ({
     ok: status >= 200 && status < 300, status,
@@ -18,6 +18,9 @@ const stub = async (url, init = {}) => {
         { id: 'empty', name: 'Empty site', url: 'https://empty.test/' },
         { id: 'html', name: 'HTML fallback', url: 'https://html.test/' },
         { id: 'down', name: 'Down site', url: 'https://down.test/' },
+        { id: 'junk', name: 'Junk MCP', url: 'https://junk.test/' },
+        { id: 'prose', name: 'Not llms', url: 'https://prose.test/' },
+        { id: 'redirect', name: 'Redirecting', url: 'https://redirect.test/' },
     ] }));
     if (url === URLS.tools) return res(200, 'application/json', JSON.stringify({ updated_at: '2026-12-17T00:00:00.000Z', tools: [
         { id: 'yaml', name: 'YAML', summary: 'Format YAML', docs: 'https://good.test/tool/yaml', family: 'dev' },
@@ -26,7 +29,7 @@ const stub = async (url, init = {}) => {
     if (url === URLS.projects) return res(200, 'application/json', JSON.stringify({ items: [{ full_name: 'OpenVibers/Test', name: 'Test', html_url: 'https://github.com/OpenVibers/Test' }] }));
     if (url === URLS.businesses) return res(200, 'application/xml', '<osm><node id="1"><tag k="name" v="Books"/><tag k="shop" v="books"/></node></osm>');
     if (u.hostname === 'good.test') {
-        if (u.pathname === '/.well-known/mcp.json') return res(200, 'application/json; charset=utf-8', '{"mcpServers":[{"name":"openvibe"}]}');
+        if (u.pathname === '/.well-known/mcp.json') return res(200, 'application/json; charset=utf-8', '{"servers":[{"name":"openvibe-network","title":"The network","url":"https://openvibe.services/mcp","transport":"streamable-http"}]}');
         if (u.pathname === '/llms.txt') return res(200, 'text/plain; charset=utf-8', '# Good site\n\nAgent docs.\n');
         if (u.pathname === '/tool/yaml' || u.pathname === '/tool/yaml.md' || u.pathname === '/') {
             const accept = String((init.headers && (init.headers.Accept || init.headers.accept)) || '');
@@ -38,6 +41,16 @@ const stub = async (url, init = {}) => {
     if (u.hostname === 'empty.test') return res(404, 'text/plain', 'missing');
     if (u.hostname === 'html.test') return res(200, 'text/html; charset=utf-8', '<!doctype html><html><body>Not an agent file</body></html>');
     if (u.hostname === 'down.test') throw new Error('offline');
+    if (u.hostname === 'junk.test') {
+        if (u.pathname === '/.well-known/mcp.json') return res(200, 'application/json', '{"servers":[]}');
+        if (u.pathname === '/llms.txt') return res(200, 'text/plain', 'just some words, not a heading');
+        return res(404, 'text/plain', 'missing');
+    }
+    if (u.hostname === 'prose.test') {
+        if (u.pathname === '/llms.txt') return res(200, 'text/plain', 'lots of prose without an H1');
+        return res(404, 'text/plain', 'missing');
+    }
+    if (u.hostname === 'redirect.test') return res(302, 'text/plain', '');
     return res(404, 'text/plain', 'missing');
 };
 
@@ -55,6 +68,39 @@ test('probes distinguish found, absent, HTML fallback and unknown', async () => 
     const temporary = (status) => async () => res(status, 'text/plain', 'later');
     assert.equal((await probe(temporary(503), 'https://x.test/llms.txt', 'llms', { now })).present, null);
     assert.equal((await probe(temporary(403), 'https://x.test/llms.txt', 'llms', { now })).present, false);
+});
+
+test('guards egress, refuses redirects, caps bytes and validates MCP and llms.txt content', async () => {
+    const now = () => new Date('2026-12-17T09:00:00.000Z');
+    let called = 0;
+    const counted = async (url, init) => { called++; assert.equal(init.redirect, 'manual'); return stub(url, init); };
+    assert.equal(validProbeUrl('https://good.test/llms.txt'), true);
+    assert.equal(validProbeUrl('http://good.test/llms.txt'), false);
+    assert.equal(validProbeUrl('https://127.0.0.1/llms.txt'), false);
+    assert.equal(validProbeUrl('https://10.0.0.5/llms.txt'), false);
+    assert.equal(validProbeUrl('https://[::1]/llms.txt'), false);
+    assert.equal(validProbeUrl('https://localhost/llms.txt'), false);
+    assert.equal(validProbeUrl('https://user:pass@good.test/llms.txt'), false);
+    assert.equal((await probe(counted, 'https://127.0.0.1/llms.txt', 'llms', { now })).present, null);
+    assert.equal((await probe(counted, 'https://localhost/llms.txt', 'mcp', { now })).present, null);
+    assert.equal(called, 0, 'blocked URLs are never fetched');
+
+    assert.equal((await probe(counted, 'https://junk.test/.well-known/mcp.json', 'mcp', { now })).present, false, 'empty MCP servers is not a badge');
+    assert.equal((await probe(counted, 'https://junk.test/llms.txt', 'llms', { now })).present, false, 'plain words are not llms.txt');
+    assert.equal((await probe(counted, 'https://prose.test/llms.txt', 'llms', { now })).present, false, 'llms.txt needs an H1 heading');
+    assert.equal((await probe(counted, 'https://redirect.test/llms.txt', 'llms', { now })).present, false, 'a redirect is never followed or awarded');
+    assert.equal(validMcp('{"servers":[{"name":"x","url":"https://x.test/mcp"}]}'), true);
+    assert.equal(validMcp('{"mcpServers":{"openvibe":{"url":"https://openvibe.services/mcp"}}}'), true);
+    assert.equal(validMcp('{"mcpServers":{"x":{"url":"http://insecure.test/mcp"}}}'), false);
+    assert.equal(validMcp('{"hello":"world"}'), false);
+    assert.equal(validLlms('# Good site\n\n> A summary.\n'), true);
+    assert.equal(validLlms('<html>no</html>'), false);
+
+    const big = async () => ({ ok: true, status: 200, headers: { get: () => 'text/plain' }, text: async () => '# Big\n\n' + 'x'.repeat(MAX_BYTES + 1) });
+    const oversized = await probe(big, 'https://big.test/llms.txt', 'llms', { now });
+    assert.equal(oversized.present, false);
+    assert.equal(oversized.reason, 'too_large');
+    assert.equal((await readCapped({ ok: true, status: 200, headers: { get: () => 'text/plain' }, body: new ReadableStream({ start(c) { c.enqueue(Buffer.alloc(MAX_BYTES + 10)); c.close(); } }) })).truncated, true);
 });
 
 test('store refresh attaches dated agent-ready checks and pages show them honestly', async () => {
@@ -90,6 +136,11 @@ test('store refresh attaches dated agent-ready checks and pages show them honest
     assert.equal(down.agent.mcp.present, null);
     assert.equal(down.agent.llms.present, null);
     assert.equal(down.agent.twin.present, null);
+    const junk = store.list('sites').find((e) => e.id === 'junk');
+    assert.equal(junk.agent.mcp.present, false);
+    assert.equal(junk.agent.llms.present, false);
+    const redirected = store.list('sites').find((e) => e.id === 'redirect');
+    assert.equal(redirected.agent.mcp.present, false, 'redirects are not awarded badges');
 
     store.start = () => {};
     const server = createApp({ store }).listen(0, '127.0.0.1');

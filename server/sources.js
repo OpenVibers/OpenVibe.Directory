@@ -1,6 +1,6 @@
 'use strict';
 const {XMLParser} = require('fast-xml-parser');
-const {attachAgentReady}=require('./agent-ready');
+const {attachAgentReady,guardedFetch}=require('./agent-ready');
 const URLS = Object.freeze({
   sites: 'https://openvibe.network/api/frame?host=openvibe.network',
   tools: 'https://openvibe.tools/api/v1/tools',
@@ -61,16 +61,17 @@ const parsers={sites,tools,models,projects,businesses};
 // parse held the event loop 560 ms on every refresh, for ~160 businesses that change slowly; and api.openstreetmap.org's
 // map call is not for repeated bulk downloads. After a good fetch it waits this long; a failed one is tried again next time.
 const EVERY=Object.freeze({businesses:6*60*60*1000});
-function createStore({fetchImpl=fetch,now=()=>new Date(),intervalMs=10*60*1000,agentProbe=attachAgentReady}={}){
+function createStore({fetchImpl=fetch,now=()=>new Date(),intervalMs=10*60*1000,agentProbe=attachAgentReady,agentFetch=null}={}){
   const state={entries:new Map(Object.keys(kinds).map(k=>[k,[]])),status:{},refreshed_at:null};
   const agentCache=new Map();
+  const probeFetch=agentFetch||(fetchImpl===fetch?guardedFetch:fetchImpl);
   let pending=null, timer=null, agentPending=null;
   // Agent-ready probes run after the listings are refreshed, never holding up readiness or a source refresh.
   function scheduleAgentProbes(){
     // Tests that boot the real app with the default fetch stay offline and fast; a stub fetch or production probes.
-    if(fetchImpl===fetch&&process.env.NODE_ENV==='test')return Promise.resolve();
+    if(!agentFetch&&fetchImpl===fetch&&process.env.NODE_ENV==='test')return Promise.resolve();
     const entries=[...state.entries.values()].flat();
-    const run=(agentPending||Promise.resolve()).catch(()=>{}).then(()=>agentProbe(entries,{fetchImpl,cache:agentCache,now})).catch(()=>{});
+    const run=(agentPending||Promise.resolve()).catch(()=>{}).then(()=>agentProbe(entries,{fetchImpl:probeFetch,cache:agentCache,now})).catch(()=>{});
     agentPending=run;
     run.finally(()=>{if(agentPending===run)agentPending=null;});
     return run;

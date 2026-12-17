@@ -3,12 +3,21 @@
  * Agent-ready checks for Directory entries (plan-seo-agents §6): does a listed site or tool really serve
  * MCP discovery (/.well-known/mcp.json), llms.txt, and a Markdown twin (Accept: text/markdown or /index.md)?
  *
- * A probe answers true only when the expected content is really served, false when the host clearly does not
- * serve it (404/410/other 4xx, or a 200 HTML fallback), and null when the check could not be made (network error,
- * timeout, 5xx). Missing evidence is not a "no": null stays unknown and is never shown as a missing badge.
+ * A probe answers true only when the expected content is really served and valid, false when the host clearly does
+ * not serve it (404/410/other 4xx, a 3xx redirect we refuse to follow, or a 200 HTML/invalid fallback), and null
+ * when the check could not be made (network error, timeout, 5xx, or an address refused by the egress guard).
+ * Missing evidence is not a "no": null stays unknown and is never shown as a missing badge.
+ *
+ * Every request is guarded: https only, public host names/addresses only through openvibe-shared/egress's
+ * safeLookup (checked after DNS, pinned for the connection), redirects never followed, and a byte cap on every body.
  */
+const https = require('node:https');
+const net = require('node:net');
+const { safeLookup, isPublicAddress, isInternalName } = require('openvibe-shared/egress');
+
 const TTL = 6 * 60 * 60 * 1000;
 const TIMEOUT_MS = 2500;
+const MAX_BYTES = 256 * 1024;
 const CHECKS = Object.freeze([
     { key: 'mcp', label: 'MCP discovery', short: 'MCP', accept: 'application/json' },
     { key: 'llms', label: 'llms.txt', short: 'llms.txt', accept: 'text/plain' },
@@ -34,32 +43,169 @@ function twinFallback(url) {
     return u.pathname === '/' ? `${u.origin}/index.md` : `${u.origin}${u.pathname.replace(/\/$/, '')}.md`;
 }
 
-async function probe(fetchImpl, url, kind, { timeoutMs = TIMEOUT_MS, now = () => new Date() } = {}) {
+/** A probe URL we are allowed to ask: https, no credentials, not a private/loopback literal or internal name. */
+function validProbeUrl(value) {
+    let u;
+    try { u = new URL(String(value || '')); } catch { return false; }
+    if (u.protocol !== 'https:' || !u.hostname || u.username || u.password) return false;
+    const host = u.hostname.replace(/^\[|\]$/g, '');
+    if (isInternalName(host)) return false;
+    if (net.isIP(host) && !isPublicAddress(host)) return false;
+    return true;
+}
+
+function responseLike(status, headers, body, truncated = false) {
+    const text = body.toString('utf8');
+    const get = (name) => {
+        const v = headers && headers[String(name).toLowerCase()];
+        return Array.isArray(v) ? v.join(', ') : v == null ? null : String(v);
+    };
+    return {
+        ok: status >= 200 && status < 300 && !truncated,
+        status,
+        headers: { get },
+        truncated,
+        text: async () => text,
+        json: async () => JSON.parse(text),
+    };
+}
+
+/**
+ * The production transport: an https GET to a checked public address, with openvibe-shared/egress's safeLookup
+ * pinned for the socket, redirects never followed, and the body read only up to maxBytes (then the socket is
+ * destroyed and the answer is marked truncated, so an oversized file can never earn a badge).
+ */
+function guardedFetch(rawUrl, { headers = {}, timeoutMs = TIMEOUT_MS, maxBytes = MAX_BYTES } = {}) {
+    return new Promise((resolve, reject) => {
+        if (!validProbeUrl(rawUrl)) return reject(Object.assign(new Error('egress refused'), { code: 'EGRESS_DENIED' }));
+        const u = new URL(rawUrl);
+        let done = false;
+        const finish = (fn, v) => { if (!done) { done = true; fn(v); } };
+        const req = https.request({
+            hostname: u.hostname,
+            port: u.port || 443,
+            path: `${u.pathname}${u.search}`,
+            method: 'GET',
+            headers,
+            agent: false,
+            lookup: safeLookup,
+            servername: net.isIP(u.hostname) ? undefined : u.hostname,
+        }, (res) => {
+            const chunks = [];
+            let size = 0;
+            if (Number(res.headers && res.headers['content-length']) > maxBytes) {
+                res.destroy();
+                finish(resolve, responseLike(res.statusCode || 0, res.headers, Buffer.alloc(0), true));
+                return;
+            }
+            res.on('data', (chunk) => {
+                if (done) return;
+                size += chunk.length;
+                if (size > maxBytes) {
+                    res.destroy();
+                    finish(resolve, responseLike(res.statusCode || 0, res.headers, Buffer.alloc(0), true));
+                    return;
+                }
+                chunks.push(chunk);
+            });
+            res.on('end', () => finish(resolve, responseLike(res.statusCode || 0, res.headers, Buffer.concat(chunks))));
+            res.on('error', (err) => finish(reject, err));
+        });
+        req.setTimeout(timeoutMs, () => req.destroy(Object.assign(new Error('probe timed out'), { code: 'ETIMEDOUT' })));
+        req.on('error', (err) => finish(reject, err));
+        req.end();
+    });
+}
+
+/** Read a fetch-like response with the same byte cap; a streamed body is cancelled as soon as it passes the cap. */
+async function readCapped(res, maxBytes = MAX_BYTES) {
+    if (res && res.truncated) return { text: '', truncated: true };
+    if (res && res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const chunks = [];
+        let size = 0;
+        try {
+            for (;;) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                if (!value) continue;
+                const buf = Buffer.from(value);
+                size += buf.length;
+                if (size > maxBytes) { await reader.cancel().catch(() => {}); return { text: '', truncated: true }; }
+                chunks.push(buf);
+            }
+            return { text: Buffer.concat(chunks).toString('utf8'), truncated: false };
+        } catch { return { text: '', truncated: false, failed: true }; }
+    }
+    if (res && typeof res.text === 'function') {
+        const text = String(await res.text());
+        return Buffer.byteLength(text) > maxBytes ? { text: '', truncated: true } : { text, truncated: false };
+    }
+    if (res && typeof res.json === 'function') {
+        const text = JSON.stringify(await res.json());
+        return { text, truncated: Buffer.byteLength(text) > maxBytes };
+    }
+    return { text: '', truncated: false };
+}
+
+/** A real MCP discovery card: servers[] with https URLs, or an mcpServers map with https URLs. */
+function validMcp(text) {
+    let data;
+    try { data = JSON.parse(text); } catch { return false; }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+    const goodServer = (s) => s && typeof s === 'object' && typeof s.url === 'string' && /^https:\/\//i.test(s.url)
+        && (typeof s.name === 'string' || typeof s.title === 'string');
+    if (Array.isArray(data.servers) && data.servers.some(goodServer)) return true;
+    const map = data.mcpServers;
+    if (map && typeof map === 'object' && !Array.isArray(map)) {
+        return Object.values(map).some((s) => s && typeof s === 'object' && typeof s.url === 'string' && /^https:\/\//i.test(s.url));
+    }
+    return false;
+}
+
+/** A real llms.txt: plain text/markdown beginning with a level-1 heading, not HTML, with more than the heading. */
+function validLlms(text) {
+    const body = String(text || '').replace(/^\uFEFF/, '');
+    if (!body || /^\s*(?:<!doctype\s+html|<html\b)/i.test(body)) return false;
+    const lines = body.split(/\r?\n/);
+    const first = lines.find((line) => line.trim());
+    if (!first || !/^#\s+\S/.test(first.trim())) return false;
+    return body.trim().length >= 12 && lines.some((line) => line.trim() && !line.trim().startsWith('#'));
+}
+
+async function probe(fetchImpl, url, kind, { timeoutMs = TIMEOUT_MS, now = () => new Date(), maxBytes = MAX_BYTES } = {}) {
     const checked_at = now().toISOString();
+    if (!validProbeUrl(url)) return { present: null, checked_at, url, reason: 'egress_refused' };
     const accept = (CHECKS.find((c) => c.key === kind) || {}).accept || '*/*';
     try {
         const res = await fetchImpl(url, {
             method: 'GET',
-            redirect: 'follow',
+            redirect: 'manual',
             headers: { Accept: kind === 'twin' ? `${accept}, */*;q=0.5` : `${accept}, */*;q=0.1`, 'User-Agent': 'OpenVibe.Directory/0.2 (+https://openvibe.directory)' },
             signal: AbortSignal.timeout(timeoutMs),
+            timeoutMs,
+            maxBytes,
         });
         const status = Number(res && res.status) || (res && res.ok ? 200 : 0);
+        if (status >= 300 && status < 400) return { present: false, checked_at, url, status, reason: 'redirect' };
         if (status === 404 || status === 410) return { present: false, checked_at, url, status };
         if (!res || !res.ok) return { present: (status >= 500 || status === 0 || status === 408 || status === 425 || status === 429) ? null : false, checked_at, url, status };
+        if (res.truncated) return { present: false, checked_at, url, status, reason: 'too_large' };
+        const body = await readCapped(res, maxBytes);
+        if (body.truncated) return { present: false, checked_at, url, status, reason: 'too_large' };
+        if (body.failed) return { present: null, checked_at, url, status };
         const type = String((res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-type') : '') || '').toLowerCase();
         if (kind === 'mcp') {
-            if (!/\bjson\b/.test(type)) return { present: false, checked_at, url, status };
-            let body;
-            try { body = typeof res.json === 'function' ? await res.json() : JSON.parse(await res.text()); } catch { return { present: false, checked_at, url, status }; }
-            return { present: Boolean(body && typeof body === 'object'), checked_at, url, status };
+            if (!/\bjson\b/.test(type)) return { present: false, checked_at, url, status, reason: 'content_type' };
+            return { present: validMcp(body.text), checked_at, url, status };
         }
-        const text = typeof res.text === 'function' ? String(await res.text()) : '';
         if (kind === 'llms') {
-            if (/\bhtml\b/.test(type) || /^\s*(?:<!doctype\s+html|<html\b)/i.test(text)) return { present: false, checked_at, url, status };
-            return { present: text.trim().length >= 10, checked_at, url, status };
+            if (/\bhtml\b/.test(type) || !/^text\/(?:plain|markdown)\b/.test(type)) return { present: false, checked_at, url, status, reason: 'content_type' };
+            return { present: validLlms(body.text), checked_at, url, status };
         }
-        if (/\bhtml\b/.test(type) || !/^text\/markdown\b/i.test(type) || !text.trim()) return { present: false, checked_at, url, status };
+        if (/\bhtml\b/.test(type) || !/^text\/markdown\b/.test(type) || !body.text.trim() || /^\s*(?:<!doctype\s+html|<html\b)/i.test(body.text)) {
+            return { present: false, checked_at, url, status, reason: 'content_type' };
+        }
         return { present: true, checked_at, url, status };
     } catch {
         return { present: null, checked_at, url };
@@ -82,15 +228,15 @@ async function mapLimit(items, limit, fn) {
  * Probe one entry's website. `cache` (a Map) shares per-URL results across entries in a store; old entries are
  * probed again after TTL. Returns { checked_at, mcp, llms, twin }, each check { present, checked_at, url }.
  */
-async function probeSite(website, { fetchImpl = fetch, cache = new Map(), ttl = TTL, timeoutMs = TIMEOUT_MS, now = () => new Date() } = {}) {
+async function probeSite(website, { fetchImpl = guardedFetch, cache = new Map(), ttl = TTL, timeoutMs = TIMEOUT_MS, maxBytes = MAX_BYTES, now = () => new Date() } = {}) {
     const base = httpsOrigin(website);
-    if (!base) return null;
+    if (!base || !validProbeUrl(base)) return null;
     const atMs = now().getTime();
     const get = async (kind, url) => {
         const key = `${kind}|${url}`;
         const hit = cache.get(key);
         if (hit && atMs - hit.at < ttl) return hit.value;
-        const value = await probe(fetchImpl, url, kind, { timeoutMs, now });
+        const value = await probe(fetchImpl, url, kind, { timeoutMs, maxBytes, now });
         cache.set(key, { at: atMs, value });
         return value;
     };
@@ -98,7 +244,7 @@ async function probeSite(website, { fetchImpl = fetch, cache = new Map(), ttl = 
     await Promise.all(CHECKS.map(async (c) => {
         const url = urlFor(c.key, website);
         let value = await get(c.key, url);
-        if (c.key === 'twin' && value.present === false) {
+        if (c.key === 'twin' && value.present === false && value.reason !== 'too_large') {
             const alt = twinFallback(url);
             if (alt !== url) {
                 const second = await get(c.key, alt);
@@ -113,13 +259,13 @@ async function probeSite(website, { fetchImpl = fetch, cache = new Map(), ttl = 
 }
 
 /** Attach the checks to every sites/tools entry in place; other kinds are left untouched. */
-async function attachAgentReady(entries, { fetchImpl = fetch, cache = new Map(), ttl = TTL, timeoutMs = TIMEOUT_MS, now = () => new Date(), concurrency = 12 } = {}) {
-    const targets = entries.filter((e) => e && (e.kind === 'sites' || e.kind === 'tools') && httpsOrigin(e.website));
+async function attachAgentReady(entries, { fetchImpl = guardedFetch, cache = new Map(), ttl = TTL, timeoutMs = TIMEOUT_MS, maxBytes = MAX_BYTES, now = () => new Date(), concurrency = 12 } = {}) {
+    const targets = entries.filter((e) => e && (e.kind === 'sites' || e.kind === 'tools') && httpsOrigin(e.website) && validProbeUrl(e.website));
     await mapLimit(targets, concurrency, async (entry) => {
-        const agent = await probeSite(entry.website, { fetchImpl, cache, ttl, timeoutMs, now });
+        const agent = await probeSite(entry.website, { fetchImpl, cache, ttl, timeoutMs, maxBytes, now });
         if (agent) entry.agent = agent;
     });
     return entries;
 }
 
-module.exports = { TTL, TIMEOUT_MS, CHECKS, httpsOrigin, urlFor, twinFallback, probe, probeSite, attachAgentReady };
+module.exports = { TTL, TIMEOUT_MS, MAX_BYTES, CHECKS, httpsOrigin, urlFor, twinFallback, validProbeUrl, guardedFetch, readCapped, validMcp, validLlms, probe, probeSite, attachAgentReady };
