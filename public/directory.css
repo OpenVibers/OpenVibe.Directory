@@ -117,5 +117,8 @@ html[data-theme-mode=light] .dir-count { color: hsl(var(--h, 217) 70% 38%); }
   .dir-sources a { display: inline-flex; align-items: center; min-height: 44px; }
 }
 
+/* Task 71 (12-16): the search field and both card links must show keyboard focus (#1225, #1226, #2037, #2038). */
+.dir-search:focus-within { outline: 2px solid var(--accent, #3b82f6); outline-offset: 2px; }
+.dir-kind:focus-visible, .dir-card:focus-visible { outline: 2px solid var(--accent, #3b82f6); outline-offset: 2px; }
 /* Task 86 (12-16): seven directory tiles fill the last row at tablet widths instead of leaving Opt-in people alone (#1143, #1979, #2127). */
 @media (max-width: 1100px) { .dir-kinds > .dir-kind:last-child:nth-child(odd) { grid-column: 1 / -1; } }
