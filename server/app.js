@@ -4,6 +4,8 @@ const path=require('node:path');
 const {createStore,kinds}=require('./sources');
 const v=require('./views');
 const {createAuth,writeGuard}=require('./people');
+const descriptor=require('./agent-descriptor');
+const openapi=require('./public-openapi');
 // Crawlers and AI agents (the same list as openvibe-shared seo.isCrawler, 4.333.0): ChatGPT-User, Google-Extended and
 // meta-externalagent carry no "bot" and were sent to silent sign-in (the network SEO pass, 11-21).
 const CRAWLER=/bot|crawl|spider|slurp|archiver|headless|preview|facebookexternalhit|embedly|gptbot|chatgpt-user|oai-searchbot|claude|anthropic|perplexity|ccbot|google-extended|applebot|amazonbot|meta-external|bytespider|youbot|cohere-ai|diffbot|yandex|baiduspider|petalbot|ahrefs|semrush/i;
@@ -13,6 +15,8 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
   const release=require('openvibe-shared/release').createRelease({service:'directory',root:path.join(__dirname,'..')});
   require('openvibe-shared/metrics').instrument(app,{service:'directory',release:release.release});
   app.use((_q,r,next)=>{r.set('X-Content-Type-Options','nosniff');r.set('Referrer-Policy','strict-origin-when-cross-origin');next();});
+  // Discover the public read API without changing the established HTML and Markdown routes.
+  require('openvibe-shared/agent-layer').mount(app,{descriptor,auto:false});
   app.use(express.static(path.join(__dirname,'../public')));
   app.use('/shared',require('openvibe-shared/serve').handler());
   if(auth)app.use('/auth',auth.router(express));
@@ -44,9 +48,19 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
   app.get('/api/v1/kinds',(_q,r)=>r.json({kinds:Object.entries(kinds).map(([id,name])=>({id,name,count:counts()[id]})),last_checked:store.state.refreshed_at,status:store.state.status}));
   app.get('/api/v1/entries',(q,r)=>{const kind=String(q.query.kind||'');if(kind&&!kinds[kind])return r.status(400).json({error:'invalid_kind'});const page=Math.max(1,Math.min(1000,Number(q.query.page)||1)),limit=50;const rows=search(q.query.q,kind);r.json({count:rows.length,page,entries:rows.slice((page-1)*limit,page*limit)});});
   app.get('/api/v1/entries/:kind/:slug',(q,r)=>{const e=find(q.params.kind,q.params.slug);return e?r.json(e):r.status(404).json({error:'entry.not_found'});});
+  app.get(descriptor.openapi,(_q,r)=>r.set('Cache-Control','public, max-age=3600').json(openapi));
+  app.get(descriptor.docs,(_q,r)=>r.set('Cache-Control','public, max-age=3600').send(v.page('Directory API',`
+    <article class="ov-card"><h1>Directory API</h1>
+    <p>Search public, source-linked listings and see when each entry was last checked. These reads do not require an account or token.</p>
+    <h2>Read listings</h2><ul>
+    <li><a href="/api/v1/kinds"><code>GET /api/v1/kinds</code></a> lists the directory kinds, counts and the last refresh.</li>
+    <li><a href="/api/v1/entries?kind=sites&amp;page=1"><code>GET /api/v1/entries</code></a> lists up to 50 entries per page. Use <code>kind</code> to select a directory and <code>q</code> to search. <code>count</code> counts all matches, not just the current page.</li>
+    <li><code>GET /api/v1/entries/{kind}/{slug}</code> reads one listing. Reuse the kind and slug from the search response.</li>
+    </ul><p>Entries include the source URLs and their checked dates. A missing entry returns 404; an unknown kind in a search returns 400.</p>
+    <p><a href="${descriptor.openapi}">OpenAPI description</a> · <a href="/.well-known/agent.json">Agent descriptor</a></p></article>`,descriptor.docs)));
   // Every crawler and AI welcome, with the content signals (openvibe-shared/seo, plan-crawl-1206 item 2).
   app.get('/robots.txt',(_q,r)=>r.type('text/plain').set('Cache-Control','public, max-age=3600').send(require('openvibe-shared/seo').robotsTxt({ sitemaps: ['https://openvibe.directory/sitemap.xml'] })));
-  app.get('/llms.txt',(_q,r)=>r.type('text').send('# OpenVibe.Directory\n\nSource-linked listings with last checked dates.\n\n'+Object.entries(kinds).map(([id,name])=>`- [${name}](https://openvibe.directory/kinds/${id}): ${store.list(id).length} entries`).join('\n')+'\n\nJSON: https://openvibe.directory/api/v1/entries\n'));
+  app.get('/llms.txt',(_q,r)=>r.type('text').send('# OpenVibe.Directory\n\nSource-linked listings with last checked dates.\n\n'+Object.entries(kinds).map(([id,name])=>`- [${name}](https://openvibe.directory/kinds/${id}): ${store.list(id).length} entries`).join('\n')+'\n\nJSON: '+descriptor.home+descriptor.api+'\nAPI docs: '+descriptor.home+descriptor.docs+'\nOpenAPI: '+descriptor.home+descriptor.openapi+'\nAgent descriptor: '+descriptor.home+'/.well-known/agent.json\n'));
   // The full text for language models (SEO-33): each directory llms.txt lists, as Markdown from its own page (11-28:
   // /llms-full.txt was a 404 to agents, tools/llms-check.js).
   app.get('/llms-full.txt',(_q,r)=>{
@@ -54,7 +68,7 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
     const sections=Object.entries(kinds).map(([id,name])=>({title:name,url:`/kinds/${id}`,body:twin({html:v.page(name,v.listing(id,name,store.list(id),'',{counts:counts(),kinds}),`/kinds/${id}`),canonical:`https://openvibe.directory/kinds/${id}`}).replace(/^---[\s\S]*?\n---\n/,'').trim()}));
     r.type('text').set('Cache-Control','public, max-age=3600').send(seo.llmsFull({site:{name:'OpenVibe.Directory',url:'https://openvibe.directory'},summary:'Source-linked listings with last checked dates.',sections,maxBytes:900000}));
   });
-  app.get('/sitemap.xml',(_q,r)=>{const paths=['/',...Object.keys(kinds).map(k=>`/kinds/${k}`),...all().map(v.entryPath)];r.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+paths.map(p=>`<url><loc>https://openvibe.directory${v.esc(p)}</loc></url>`).join('')+'</urlset>');});
+  app.get('/sitemap.xml',(_q,r)=>{const paths=['/',descriptor.docs,...Object.keys(kinds).map(k=>`/kinds/${k}`),...all().map(v.entryPath)];r.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+paths.map(p=>`<url><loc>https://openvibe.directory${v.esc(p)}</loc></url>`).join('')+'</urlset>');});
   app.get('/',auth?auth.optionalAuth():(_q,_r,next)=>next(),(q,r)=>{
     r.set('Cache-Control','private, no-store');r.vary('Accept');r.vary('Cookie');
     const browser=/\btext\/html\b/.test(q.get('accept')||'')&&!CRAWLER.test(q.get('user-agent')||'');
