@@ -7,6 +7,7 @@
 const kit = require('openvibe-shared/kit');
 const shell = require('openvibe-shared/shell');
 const serve = require('openvibe-shared/serve');
+const seo = require('openvibe-shared/seo');
 const glyphs = require('openvibe-shared/glyphs');
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -38,7 +39,7 @@ function page(title, body, path = '/', ld = [], { robots = 'index, follow' } = {
         canonical: `https://openvibe.directory${path}`, robots, jsonLd: ld,
         navbar: { service: 'directory', apiBase: 'https://openvibe.network', links: [{ label: 'Directories', href: '/' }, { label: 'Your listing', href: '/people/me' }] },
         footer: { service: 'directory', variant: 'full', mount: '#ov-footer' },
-        head: `<link rel="stylesheet" href="${serve.url('kit.css')}"><link rel="stylesheet" href="${serve.url('kit-layout.css')}"><link rel="stylesheet" href="${serve.url('showcase.css')}"><link rel="stylesheet" href="/directory.css">`,
+        head: `${seo.feedLinkTags({ rss: '/feed.xml', atom: '/feed.atom', title: 'OpenVibe.Directory: newest listings' })}\n<link rel="stylesheet" href="${serve.url('kit.css')}"><link rel="stylesheet" href="${serve.url('kit-layout.css')}"><link rel="stylesheet" href="${serve.url('showcase.css')}"><link rel="stylesheet" href="/directory.css">`,
         body: `<div id="navbar-mount"></div><main id="main" class="ovk-page dir">${body}</main>`,
     });
 }
