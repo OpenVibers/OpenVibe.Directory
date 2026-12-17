@@ -116,3 +116,7 @@ html[data-theme-mode=light] .dir-count { color: hsl(var(--h, 217) 70% 38%); }
 @media (pointer: coarse) {
   .dir-sources a { display: inline-flex; align-items: center; min-height: 44px; }
 }
+
+/* Task 71 (12-16): the search field and both card links must show keyboard focus (#1225, #1226, #2037, #2038). */
+.dir-search:focus-within { outline: 2px solid var(--accent, #3b82f6); outline-offset: 2px; }
+.dir-kind:focus-visible, .dir-card:focus-visible { outline: 2px solid var(--accent, #3b82f6); outline-offset: 2px; }
