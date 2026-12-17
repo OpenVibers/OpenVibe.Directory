@@ -4,6 +4,20 @@ const assert=require('node:assert/strict');
 const {createStore}=require('../server/sources');
 const {createApp}=require('../server/app');
 
+const assertAtomRfc4287 = (xml, name, url) => {
+    assert.match(xml, /^<\?xml version="1\.0" encoding="UTF-8"\?>\n<feed xmlns="http:\/\/www\.w3\.org\/2005\/Atom"/, 'Atom root');
+    assert.ok(xml.includes(`<author><name>${name}</name><uri>${url}</uri></author>`), 'feed-level author');
+    assert.match(xml, /<updated>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z<\/updated>/, 'feed updated');
+    const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) || [];
+    assert.ok(entries.length > 0, 'Atom entries');
+    for (const e of entries) {
+        assert.match(e, /<id>[^<]+<\/id>/, 'entry id');
+        assert.match(e, /<title>[^<]+<\/title>/, 'entry title');
+        assert.match(e, /<link href="https?:\/\/[^"]+"\/>/, 'entry link');
+        assert.match(e, /<updated>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z<\/updated>/, 'entry updated');
+    }
+};
+
 test('feed.xml and feed.atom list newest public listings only, with cache validators and head links', async () => {
   const store=createStore({fetchImpl:async()=>({ok:false,status:503})});store.start=()=>{};
   const pub=(kind,id,name,checked)=>({kind,id,slug:id,name,description:`About ${name}`,website:'https://example.com/',last_checked:checked,sources:[{url:'https://example.com/',checked_at:checked}]});
@@ -36,6 +50,8 @@ test('feed.xml and feed.atom list newest public listings only, with cache valida
     const atext=await atom.text();
     assert.match(atext,/<feed xmlns="http:\/\/www\.w3\.org\/2005\/Atom"/);
     assert.ok(atext.includes('<title>Newer model</title>')&&!atext.includes('Hidden draft'));
+    assertAtomRfc4287(atext,'OpenVibe.Directory','https://openvibe.directory/');
+    assert.strictEqual(atext, await (await fetch(base+'/feed.atom')).text(), 'Atom is stable between calls');
     const cached=await fetch(base+'/feed.atom',{headers:{'if-none-match':atom.headers.get('etag')}});
     assert.equal(cached.status,304);
     for(const p of ['/','/kinds/sites']){
