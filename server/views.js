@@ -33,7 +33,7 @@ const SHORT = { sites: 'Sites', tools: 'Tools', models: 'AI models', providers: 
 const when = (iso, kind = 'day') => (iso ? `<time datetime="${esc(iso)}" data-ov-time="${kind}">${esc(String(iso).slice(0, 10))}</time>` : 'not yet');
 
 // The site's own words, in one place: the page's description and the JSON-LD that describes the site.
-const DESCRIPTION = 'Directories that keep themselves current: OpenVibe sites and tools, AI models and providers, open-source projects and local places, each with its sources and the day it was last checked.';
+const DESCRIPTION = 'Directories that keep themselves current: OpenVibe sites and tools, AI models and providers, open-source projects and local places, each with its sources.';
 
 function page(title, body, path = '/', ld = [], { robots = 'index, follow' } = {}) {
     return shell.page({
