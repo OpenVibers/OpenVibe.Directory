@@ -18,7 +18,7 @@ const assertAtomRfc4287 = (xml, name, url) => {
     }
 };
 
-test('feed.xml and feed.atom list newest public listings only, with cache validators and head links', async () => {
+test('feed.xml, feed.atom and feed.json list newest public listings only, with cache validators and head links', async () => {
   const store=createStore({fetchImpl:async()=>({ok:false,status:503})});store.start=()=>{};
   const pub=(kind,id,name,checked)=>({kind,id,slug:id,name,description:`About ${name}`,website:'https://example.com/',last_checked:checked,sources:[{url:'https://example.com/',checked_at:checked}]});
   store.state.entries.set('sites',[
@@ -54,12 +54,31 @@ test('feed.xml and feed.atom list newest public listings only, with cache valida
     assert.strictEqual(atext, await (await fetch(base+'/feed.atom')).text(), 'Atom is stable between calls');
     const cached=await fetch(base+'/feed.atom',{headers:{'if-none-match':atom.headers.get('etag')}});
     assert.equal(cached.status,304);
+    const json=await fetch(base+'/feed.json');
+    assert.equal(json.status,200);
+    assert.match(json.headers.get('content-type'),/^application\/feed\+json/);
+    assert.equal(json.headers.get('cache-control'),'public, max-age=300');
+    assert.ok(json.headers.get('etag'));
+    const jtext=await json.text();
+    const jbody=JSON.parse(jtext);
+    assert.equal(jbody.version,'https://jsonfeed.org/version/1.1');
+    assert.equal(jbody.title,'OpenVibe.Directory: newest listings');
+    assert.equal(jbody.feed_url,'https://openvibe.directory/feed.json');
+    assert.equal(jbody.home_page_url,'https://openvibe.directory/');
+    assert.equal(jbody.items.length,2);
+    assert.equal(jbody.items[0].title,'Newer model');
+    assert.equal(jbody.items[1].title,'Older site');
+    assert.ok(jbody.items.every(it=>/^https:\/\/openvibe\.directory\/entries\//.test(it.url)));
+    assert.ok(!/Hidden draft|Invisible listing|Draft listing/.test(jtext),'non-public listings stay out');
+    const cachedJson=await fetch(base+'/feed.json',{headers:{'if-none-match':json.headers.get('etag')}});
+    assert.equal(cachedJson.status,304);
     for(const p of ['/','/kinds/sites']){
       const page=await fetch(base+p).then(r=>r.text());
       assert.ok(page.includes('<link rel="alternate" type="application/rss+xml" title="OpenVibe.Directory: newest listings" href="/feed.xml">'),p+' RSS head link');
       assert.ok(page.includes('<link rel="alternate" type="application/atom+xml" title="OpenVibe.Directory: newest listings" href="/feed.atom">'),p+' Atom head link');
+      assert.ok(page.includes('<link rel="alternate" type="application/feed+json" title="OpenVibe.Directory: newest listings" href="/feed.json">'),p+' JSON Feed head link');
     }
     const llms=await fetch(base+'/llms.txt').then(r=>r.text());
-    assert.ok(llms.includes('Feeds: RSS https://openvibe.directory/feed.xml · Atom https://openvibe.directory/feed.atom'));
+    assert.ok(llms.includes('Feeds: RSS https://openvibe.directory/feed.xml · Atom https://openvibe.directory/feed.atom · JSON Feed https://openvibe.directory/feed.json'));
   }finally{server.close();}
 });
