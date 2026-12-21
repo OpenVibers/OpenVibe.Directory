@@ -32,10 +32,13 @@ const SHORT = { sites: 'Sites', tools: 'Tools', models: 'AI models', providers: 
 /** A moment, written in UTC for crawlers and no-script; the reader's own clock replaces it (openvibe-shared time). */
 const when = (iso, kind = 'day') => (iso ? `<time datetime="${esc(iso)}" data-ov-time="${kind}">${esc(String(iso).slice(0, 10))}</time>` : 'not yet');
 
+// The site's own words, in one place: the page's description and the JSON-LD that describes the site.
+const DESCRIPTION = 'Directories that keep themselves current: OpenVibe sites and tools, AI models and providers, open-source projects and local places, each with its sources and the day it was last checked.';
+
 function page(title, body, path = '/', ld = [], { robots = 'index, follow' } = {}) {
     return shell.page({
         name: 'OpenVibe.Directory', siteName: 'OpenVibe.Directory', title,
-        description: 'Directories that keep themselves current: OpenVibe sites and tools, AI models and providers, open-source projects and local places, each with its sources and the day it was last checked.',
+        description: DESCRIPTION,
         canonical: `https://openvibe.directory${path}`, robots, jsonLd: ld,
         navbar: { service: 'directory', apiBase: 'https://openvibe.network', links: [{ label: 'Directories', href: '/' }, { label: 'Your listing', href: '/people/me' }] },
         footer: { service: 'directory', variant: 'full', mount: '#ov-footer' },
@@ -178,4 +181,4 @@ function notFound(what = 'page') {
     return page(g.title, `${card}<div class="dir-gone-search">${search()}</div>`, '/', [], { robots: 'noindex, follow' });
 }
 
-module.exports = { page, card, home, listing, detail, markdown, peopleForm, esc, json, entryPath, search, places, PER_PAGE, notFound };
+module.exports = { page, card, home, listing, detail, markdown, peopleForm, esc, json, entryPath, search, places, PER_PAGE, notFound, DESCRIPTION };
