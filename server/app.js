@@ -42,7 +42,13 @@ function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
   const search=(q,kind)=>{const terms=String(q||'').toLowerCase().trim().slice(0,120);const rows=kind?store.list(kind):all();return !terms?rows:rows.filter(e=>`${e.name} ${e.description} ${e.kind} ${e.group||''} ${e.provider||''} ${(e.topics||[]).join(' ')}`.toLowerCase().includes(terms));};
   const twin=(html,path)=>require('openvibe-shared/agent-layer').markdownTwin({html,canonical:`https://openvibe.directory${path}`});
   const wantsMarkdown=(q,named=false)=>named||String(q.query.format||'')==='markdown'||q.accepts(['html','text/markdown'])==='text/markdown';
-  const homeHtml=()=>v.page('Directories',v.home(kinds,counts(),all()),'/',[{'@context':'https://schema.org','@type':'WebSite',name:'OpenVibe.Directory',url:'https://openvibe.directory/',potentialAction:{'@type':'SearchAction',target:'https://openvibe.directory/search?q={search_term_string}','query-input':'required name=search_term_string'}}]);
+  // The site itself and the page on it, in the shared shape every OpenVibe site uses: one @id, one publisher (the
+  // network's Organization), so a search engine sees one OpenVibe and not sixty-five sites. The SearchAction names the
+  // site's own search, which exists (/search?q=), because a rule that names a route nobody can fetch is worse than none.
+  const homeHtml=()=>v.page('Directories',v.home(kinds,counts(),all()),'/',[
+    seo.jsonLd.website({name:'OpenVibe.Directory',url:'https://openvibe.directory',description:v.DESCRIPTION,searchUrl:'https://openvibe.directory/search?q={q}'}),
+    seo.jsonLd.webPage({name:'Directories',url:'https://openvibe.directory/',description:v.DESCRIPTION,siteUrl:'https://openvibe.directory'}),
+  ]);
   const kindHtml=(kind,page)=>v.page(kinds[kind],v.listing(kind,kinds[kind],store.list(kind),'',{page,counts:counts(),kinds}),`/kinds/${kind}`);
   const subject=q=>q.user&&typeof q.user.subject_id==='string'&&q.user.subject_id.startsWith('usr_')?q.user.subject_id:null;
   const signedIn=(q,r,next)=>{if(!auth||!peopleStore)return r.status(503).json({error:'people.unavailable'});return auth.requireAuth()(q,r,()=>subject(q)?next():r.status(403).json({error:'identity.invalid'}));};
