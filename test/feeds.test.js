@@ -26,6 +26,8 @@ test('feed.xml, feed.atom and feed.json list newest public listings only, with c
     {...pub('sites','hidden','Hidden draft','2026-12-18T10:00:00.000Z'),hidden:true},
     {...pub('sites','invisible','Invisible listing','2026-12-18T11:00:00.000Z'),visible:false},
     {...pub('sites','draft','Draft listing','2026-12-18T12:00:00.000Z'),status:'draft'},
+    {...pub('sites','private','Private listing','2026-12-18T12:15:00.000Z'),private:true},
+    {...pub('sites','private-status','Private status listing','2026-12-18T12:30:00.000Z'),status:'private'},
   ]);
   store.state.entries.set('models',[pub('models','newer','Newer model','2026-12-16T10:00:00.000Z')]);
   const server=createApp({store}).listen(0,'127.0.0.1');
@@ -41,7 +43,8 @@ test('feed.xml, feed.atom and feed.json list newest public listings only, with c
     assert.match(rtext,/<rss version="2\.0"/);
     assert.ok(rtext.includes('<title>Newer model</title>')&&rtext.includes('<title>Older site</title>'));
     assert.ok(rtext.indexOf('Newer model')<rtext.indexOf('Older site'),'newest first');
-    assert.ok(!/Hidden draft|Invisible listing|Draft listing/.test(rtext),'non-public listings stay out');
+    assert.ok(!/Hidden draft|Invisible listing|Draft listing|Private listing|Private status listing/.test(rtext),'non-public listings stay out');
+    assert.deepEqual([...rtext.matchAll(/<item>[\s\S]*?<title>([\s\S]*?)<\/title>[\s\S]*?<\/item>/g)].map(m=>m[1]),['Newer model','Older site'],'RSS newest-first order');
     const atom=await fetch(base+'/feed.atom');
     assert.equal(atom.status,200);
     assert.match(atom.headers.get('content-type'),/^application\/atom\+xml/);
@@ -50,6 +53,8 @@ test('feed.xml, feed.atom and feed.json list newest public listings only, with c
     const atext=await atom.text();
     assert.match(atext,/<feed xmlns="http:\/\/www\.w3\.org\/2005\/Atom"/);
     assert.ok(atext.includes('<title>Newer model</title>')&&!atext.includes('Hidden draft'));
+    assert.ok(!/Private listing|Private status listing/.test(atext),'Atom excludes private listings');
+    assert.deepEqual([...atext.matchAll(/<entry>[\s\S]*?<title(?: [^>]*)?>([\s\S]*?)<\/title>[\s\S]*?<\/entry>/g)].map(m=>m[1]),['Newer model','Older site'],'Atom matches RSS order');
     assertAtomRfc4287(atext,'OpenVibe.Directory','https://openvibe.directory/');
     assert.strictEqual(atext, await (await fetch(base+'/feed.atom')).text(), 'Atom is stable between calls');
     const cached=await fetch(base+'/feed.atom',{headers:{'if-none-match':atom.headers.get('etag')}});
@@ -69,7 +74,8 @@ test('feed.xml, feed.atom and feed.json list newest public listings only, with c
     assert.equal(jbody.items[0].title,'Newer model');
     assert.equal(jbody.items[1].title,'Older site');
     assert.ok(jbody.items.every(it=>/^https:\/\/openvibe\.directory\/entries\//.test(it.url)));
-    assert.ok(!/Hidden draft|Invisible listing|Draft listing/.test(jtext),'non-public listings stay out');
+    assert.ok(!/Hidden draft|Invisible listing|Draft listing|Private listing|Private status listing/.test(jtext),'non-public listings stay out');
+    assert.deepEqual(jbody.items.map(it=>it.title),['Newer model','Older site'],'JSON Feed matches RSS/Atom order');
     const cachedJson=await fetch(base+'/feed.json',{headers:{'if-none-match':json.headers.get('etag')}});
     assert.equal(cachedJson.status,304);
     for(const p of ['/','/kinds/sites']){
@@ -80,5 +86,29 @@ test('feed.xml, feed.atom and feed.json list newest public listings only, with c
     }
     const llms=await fetch(base+'/llms.txt').then(r=>r.text());
     assert.ok(llms.includes('Feeds: RSS https://openvibe.directory/feed.xml · Atom https://openvibe.directory/feed.atom · JSON Feed https://openvibe.directory/feed.json'));
+  }finally{server.close();}
+});
+
+test('feed.xml, feed.atom and feed.json cap at the 50 newest public listings in identical order', async () => {
+  const store=createStore({fetchImpl:async()=>({ok:false,status:503})});store.start=()=>{};
+  const baseMs=Date.parse('2026-12-01T00:00:00.000Z');
+  const pub=(i)=>({kind:'sites',id:`listing-${i}`,slug:`listing-${i}`,name:`Listing ${i}`,description:`About Listing ${i}`,website:'https://example.com/',last_checked:new Date(baseMs+i*60000).toISOString(),sources:[{url:'https://example.com/',checked_at:new Date(baseMs+i*60000).toISOString()}]});
+  store.state.entries.set('sites',Array.from({length:55},(_,i)=>pub(i)));
+  const server=createApp({store}).listen(0,'127.0.0.1');
+  await new Promise(resolve=>server.once('listening',resolve));
+  try{
+    const base=`http://127.0.0.1:${server.address().port}`;
+    const expected=Array.from({length:50},(_,i)=>`Listing ${54-i}`);
+    const rtext=await fetch(base+'/feed.xml').then(r=>r.text());
+    const atext=await fetch(base+'/feed.atom').then(r=>r.text());
+    const jbody=await fetch(base+'/feed.json').then(r=>r.json());
+    const rssTitles=[...rtext.matchAll(/<item>[\s\S]*?<title>([\s\S]*?)<\/title>[\s\S]*?<\/item>/g)].map(m=>m[1]);
+    const atomTitles=[...atext.matchAll(/<entry>[\s\S]*?<title(?: [^>]*)?>([\s\S]*?)<\/title>[\s\S]*?<\/entry>/g)].map(m=>m[1]);
+    assert.deepEqual(rssTitles,expected,'RSS keeps newest 50 in order');
+    assert.deepEqual(atomTitles,expected,'Atom keeps newest 50 in order');
+    assert.deepEqual(jbody.items.map(it=>it.title),expected,'JSON Feed keeps newest 50 in order');
+    assert.deepEqual(rssTitles,atomTitles,'RSS and Atom order agree');
+    assert.deepEqual(atomTitles,jbody.items.map(it=>it.title),'Atom and JSON order agree');
+    assert.ok(!/Listing 4</.test(rtext)&&!/Listing 4</.test(atext)&&!jbody.items.some(it=>it.title==='Listing 4'),'older listings beyond the cap are dropped from every format');
   }finally{server.close();}
 });
