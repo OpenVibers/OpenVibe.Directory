@@ -21,7 +21,8 @@ const INGEST_SCOPE = 'network.analytics.ingest';
 function createTokenClient({ tokenUrl, clientId, clientSecret, audience, scope, fetchImpl = globalThis.fetch, timeoutMs = 5000 }) {
     let cached = null;
     let inflight = null;
-    async function fetchToken() {
+    let generation = 0;
+    async function fetchToken(gen) {
         const body = new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret, audience });
         if (scope) body.set('scope', Array.isArray(scope) ? scope.join(' ') : scope);
         const res = await fetchImpl(tokenUrl, {
@@ -36,15 +37,25 @@ function createTokenClient({ tokenUrl, clientId, clientSecret, audience, scope, 
             err.status = res.status;
             throw err;
         }
-        cached = { token: json.access_token, exp: Date.now() + (Number(json.expires_in) || 300) * 1000 };
-        return cached.token;
+        const entry = { token: json.access_token, exp: Date.now() + (Number(json.expires_in) || 300) * 1000 };
+        if (gen === generation) cached = entry;
+        return entry.token;
     }
     async function getToken() {
         if (cached && cached.exp - 60_000 > Date.now()) return cached.token;
-        if (!inflight) inflight = fetchToken().finally(() => { inflight = null; });
+        if (!inflight) {
+            const gen = generation;
+            inflight = fetchToken(gen).finally(() => { if (gen === generation) inflight = null; });
+        }
         return inflight;
     }
-    return { getToken };
+    /** Drop the cached token (an ingest 401 means it was revoked/rotated); the next send fetches a fresh one. */
+    function invalidate() {
+        generation++;
+        cached = null;
+        inflight = null;
+    }
+    return { getToken, invalidate };
 }
 
 /** The proxy address only from the loopback nginx (never from a direct caller); the SDK hashes it itself. */
@@ -88,10 +99,23 @@ function createAnalyticsCollector({ env = process.env, fetchImpl = globalThis.fe
             scope: INGEST_SCOPE,
             fetchImpl,
         });
+        const sameEndpoint = (url) => {
+            try {
+                const a = new URL(String(url));
+                const b = new URL(ingestUrl);
+                return a.origin === b.origin && a.pathname.replace(/\/+$/, '') === b.pathname.replace(/\/+$/, '');
+            } catch { return String(url).replace(/\/+$/, '') === ingestUrl; }
+        };
+        const ingestFetch = async (url, init) => {
+            const res = await fetchImpl(url, init);
+            // A revoked/rotated service token answers 401: invalidate the cache so the next batch gets a new token.
+            if (res && res.status === 401 && sameEndpoint(url)) tokens.invalidate();
+            return res;
+        };
         return collect({
             site: SITE,
             ingestUrl,
-            fetch: fetchImpl,
+            fetch: ingestFetch,
             visitorKey,
             clientIp,
             getServiceToken: async () => {
