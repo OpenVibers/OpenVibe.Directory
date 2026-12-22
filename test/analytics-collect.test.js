@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createStore } = require('../server/sources');
 const { createApp } = require('../server/app');
-const { createAnalyticsCollector, SITE, INGEST_SCOPE } = require('../server/analytics');
+const { createAnalyticsCollector, createTokenClient, SITE, INGEST_SCOPE } = require('../server/analytics');
 
 const INGEST = 'https://network.test/api/v1/analytics/ingest';
 const VISITOR_KEY = Buffer.alloc(32, 23).toString('base64url');
@@ -107,4 +107,60 @@ test('configured collector posts one hashed, token-scoped event and the app moun
     }
     const index = fs.readFileSync(path.join(__dirname, '..', 'server', 'index.js'), 'utf8');
     assert.match(index, /app\.locals\.analytics\?\.stop\(\)/, 'close stops the collector');
+});
+
+test('an ingest 401 invalidates the cached service token and the next batch fetches a fresh one', async () => {
+    const store = createStore({ fetchImpl: async () => ({ ok: false, status: 503 }) });
+    store.start = () => {};
+    const calls = { tokens: [], ingest: [] };
+    const tokensIssued = ['svc-token-1', 'svc-token-2'];
+    const fetchImpl = async (url, init = {}) => {
+        const u = String(url);
+        if (u.includes('/oauth/token')) {
+            calls.tokens.push({ url: u, body: String(init.body || '') });
+            return new Response(JSON.stringify({ access_token: tokensIssued.shift(), expires_in: 300 }), {
+                status: 200, headers: { 'content-type': 'application/json' },
+            });
+        }
+        if (u.includes('/api/v1/analytics/ingest')) {
+            const auth = new Headers(init.headers).get('authorization');
+            calls.ingest.push({ url: u, auth, body: JSON.parse(String(init.body || '{}')) });
+            return new Response(null, { status: auth === 'Bearer svc-token-1' ? 401 : 202 });
+        }
+        throw new Error('unexpected fetch ' + u);
+    };
+    const env = { ...baseEnv, ANALYTICS_INGEST_URL: INGEST, ANALYTICS_VISITOR_KEY: VISITOR_KEY };
+    const app = createApp({ store, auth: null, env, fetchImpl, log: silent });
+    const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    try {
+        const hit = async () => {
+            const res = await fetch(`http://127.0.0.1:${server.address().port}/api/health`, { headers: { 'X-Forwarded-For': '203.0.113.9' } });
+            assert.strictEqual(res.status, 200);
+            await res.text();
+            await app.locals.analytics.flush();
+        };
+        await hit();
+        assert.strictEqual(calls.tokens.length, 1, 'first batch used the cached token');
+        assert.strictEqual(calls.ingest[0].auth, 'Bearer svc-token-1');
+        await hit();
+        assert.strictEqual(calls.tokens.length, 2, 'the 401 invalidated the token cache and refreshed it');
+        assert.strictEqual(calls.ingest.at(-1).auth, 'Bearer svc-token-2', 'the next batch presents the fresh token');
+        assert.ok(app.locals.analytics.stats().delivered >= 1, 'the retry with the fresh token is delivered');
+    } finally {
+        await app.locals.analytics.stop();
+        await new Promise((resolve) => server.close(resolve));
+    }
+    const directCalls = [];
+    const direct = createTokenClient({
+        tokenUrl: 'http://network.test/oauth/token', clientId: 'directory', clientSecret: 'secret', audience: 'openvibe.network', scope: INGEST_SCOPE,
+        fetchImpl: async () => {
+            directCalls.push(1);
+            return new Response(JSON.stringify({ access_token: `t${directCalls.length}`, expires_in: 300 }), { status: 200 });
+        },
+    });
+    assert.strictEqual(await direct.getToken(), 't1');
+    assert.strictEqual(await direct.getToken(), 't1', 'cached inside the window');
+    direct.invalidate();
+    assert.strictEqual(await direct.getToken(), 't2', 'invalidate forces a fresh token');
+    assert.strictEqual(directCalls.length, 2);
 });
