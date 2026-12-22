@@ -8,15 +8,20 @@ const v=require('./views');
 const {createAuth,writeGuard}=require('./people');
 const descriptor=require('./agent-descriptor');
 const openapi=require('./public-openapi');
+const {createAnalyticsCollector}=require('./analytics');
 // Crawlers and AI agents (the same list as openvibe-shared seo.isCrawler, 4.333.0): ChatGPT-User, Google-Extended and
 // meta-externalagent carry no "bot" and were sent to silent sign-in (the network SEO pass, 11-21).
 const CRAWLER=/bot|crawl|spider|slurp|archiver|headless|preview|facebookexternalhit|embedly|gptbot|chatgpt-user|oai-searchbot|claude|anthropic|perplexity|ccbot|google-extended|applebot|amazonbot|meta-external|bytespider|youbot|cohere-ai|diffbot|yandex|baiduspider|petalbot|ahrefs|semrush/i;
-function createApp({store=createStore(),peopleStore=null,auth=createAuth()}={}){
+function createApp({store=createStore(),peopleStore=null,auth=createAuth(),env=process.env,fetchImpl=undefined,log=console,analytics=undefined}={}){
   const app=express();app.disable('x-powered-by');
   // GET /metrics (loopback only: Prometheus on the host), the HTTP middleware first, process metrics and release_info.
   const release=require('openvibe-shared/release').createRelease({service:'directory',root:path.join(__dirname,'..')});
   require('openvibe-shared/metrics').instrument(app,{service:'directory',release:release.release});
   app.use((_q,r,next)=>{r.set('X-Content-Type-Options','nosniff');r.set('Referrer-Policy','strict-origin-when-cross-origin');next();});
+  // Analytics P1 (plan-analytics-1219): one bounded event per finished request, env-gated and inert when unconfigured.
+  const collector=analytics===undefined?createAnalyticsCollector({env,fetchImpl,log}):analytics;
+  app.locals.analytics=collector;
+  if(collector)app.use(collector);
   // Discover the public read API without changing the established HTML and Markdown routes.
   require('openvibe-shared/agent-layer').mount(app,{descriptor,auto:false});
   app.use(express.static(path.join(__dirname,'../public')));
