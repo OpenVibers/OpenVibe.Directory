@@ -12,5 +12,5 @@ The opt-in people table is created at startup through `DATABASE_DIRECT_URL` (own
 
 <!-- versions:start -->
 - openvibe-sdk: v0.256.0
-- openvibe-shared: v4.534.0
+- openvibe-shared: v4.536.0
 <!-- versions:end -->
