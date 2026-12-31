@@ -50,7 +50,7 @@ source is dropped rather than guessed.
 - **People:** [server/people.js](server/people.js) — `createPeopleStore` (migration + CRUD), `validate`,
   `publicEntry`, `writeGuard`, `createAuth`.
 - **Views:** [server/views.js](server/views.js) — HTML/markdown, escaping, JSON-LD.
-- **Browser:** [public/people.js](public/people.js).
+- **Browser:** [public/people.js](public/people.js); [public/home.js](public/home.js) opens the home rail's folded cards.
 - **Schema:** [migrations/0001_people.sql](migrations/0001_people.sql).
 - **Deploy:** [deploy/systemd/openvibe-directory.service](deploy/systemd/openvibe-directory.service),
   [deploy/nginx/openvibe.directory.conf](deploy/nginx/openvibe.directory.conf).
@@ -94,7 +94,10 @@ credentials, and `visible` defaults to **false**.
 Server-rendered HTML from [server/views.js](server/views.js) with `openvibe-shared/kit`,
 `/thread`, `/shell` and `/serve`; **no SPA, no bundler**. Static files come from `public/`;
 `/shared/*` is served from the pinned `openvibe-shared` node_modules by `openvibe-shared/serve`.
-The only page script is [public/people.js](public/people.js). The home page redirects a signed-out
+The page scripts are [public/people.js](public/people.js) and [public/home.js](public/home.js). The home's rail
+prints its first two cards as they are and the other fourteen in one block of openvibe-shared's fold (`server/views.js`
+`rail()`, Shared `docs/fold.md`): on a phone they are not styled until the rail comes within a quarter of a screen,
+before any of it shows, or a link goes to their text (`test/home-fold-chrome.test.js`, `test/home-rail-open-chrome.test.js`). The home page redirects a signed-out
 browser to silent SSO unless `?sso=none` or the guest hint cookie is set — keep that for crawlers
 (`bot|crawl|spider|slurp` must not be redirected).
 
