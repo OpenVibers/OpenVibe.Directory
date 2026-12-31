@@ -96,8 +96,8 @@ Server-rendered HTML from [server/views.js](server/views.js) with `openvibe-shar
 `/shared/*` is served from the pinned `openvibe-shared` node_modules by `openvibe-shared/serve`.
 The page scripts are [public/people.js](public/people.js) and [public/home.js](public/home.js). The home's rail
 prints its first two cards as they are and the other fourteen in one block of openvibe-shared's fold (`server/views.js`
-`rail()`, Shared `docs/fold.md`): on a phone they are not styled until the reader reaches for the rail
-(`test/home-fold-chrome.test.js`). The home page redirects a signed-out
+`rail()`, Shared `docs/fold.md`): on a phone they are not styled until the rail comes within a quarter of a screen,
+before any of it shows, or a link goes to their text (`test/home-fold-chrome.test.js`, `test/home-rail-open-chrome.test.js`). The home page redirects a signed-out
 browser to silent SSO unless `?sso=none` or the guest hint cookie is set — keep that for crawlers
 (`bot|crawl|spider|slurp` must not be redirected).
 

@@ -3,7 +3,7 @@
 // (server/views.js rail(), public/home.js, openvibe-shared docs/fold.md). The served HTML is whole: the first two cards
 // are in the rail as they were, the other fourteen in one block of the shared fold, and nothing else on the home is one.
 // In real Chrome at 390 (touch), 768 and 1280: on a phone the block is folded and unstyled at the load while the rail is
-// as wide and as tall as unfolded; a touch on the rail opens it before anything moves; a hard swipe along the rail or down
+// as wide and as tall as unfolded; it is open before the rail comes on the screen; a hard swipe along the rail or down
 // the page shows a folded card in two frames at most; at 768 and 1280 the rail is on the first screen and open; the page
 // never scrolls sideways, shifts no more than unfolded, keeps the block's place for the next visit, and is not folded on
 // a reload or an #anchor.
@@ -116,28 +116,25 @@ const MIDDLE = "(() => { const r = document.querySelector('.dir-rail').getBoundi
                 assert.deepEqual([s.open, s.styled, s.cards], [false, 0, 14], `${where}: the fourteen cards off to the side are folded and unstyled`);
 
                 // Brought on the screen at a reading pace (by small steps: a synthesized swipe comes in bursts that Shared's
-                // look-ahead rightly takes for a fast scroll), its top 50 px showing, the rail stays folded: its block is near,
-                // but off to the side inside the rail. (Less than 60 % of it shows, so Shared's peek waits.) A touch on the
-                // rail opens it at once, before the finger moves it, at the same size.
+                // look-ahead rightly takes for a fast scroll), its top 50 px showing: public/home.js opened the block while the
+                // rail was a quarter of a screen away (off to the side, it is never in the rail's view, so Shared's near does
+                // not), and the rail and the page are as they are unfolded.
                 const toRail = (show) => p.evaluate(`new Promise((ok) => { const rail = document.querySelector('.dir-rail');
                     const step = () => { const r = rail.getBoundingClientRect(), d = r.top - innerHeight + ${show};
                         if (Math.abs(d) < 2) return ok({ x: Math.round(r.left + r.width / 2), y: Math.round(innerHeight - ${show} / 2) });
                         scrollBy(0, Math.sign(d) * Math.min(12, Math.abs(d))); setTimeout(step, 40); };
                     step(); })`, 30000);
-                const at = await toRail(50), near = await p.evaluate(STATE);
-                assert.ok(Math.abs(near.vh - near.railTop - 50) < 2, `${where}: the rail's top is on the screen (${Math.round(near.railTop)})`);
-                assert.deepEqual([near.open, near.styled], [false, 0], `${where}: on the screen, the cards off to the side are still folded`);
-                await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
-                const touched = await p.evaluate(STATE);
-                await p.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
-                assert.deepEqual([touched.open, touched.styled], [true, 14], `${where}: a touch on the rail opens its block`);
-                assert.deepEqual([touched.railWide, touched.railHeight, touched.doc], [s.railWide, s.railHeight, s.doc], `${where}: the rail and the page keep their size as it opens`);
-                assert.equal(touched.cls, near.cls, `${where}: nothing shifts as it opens`);
+                await toRail(50);
+                const reached = await p.evaluate(STATE);
+                assert.ok(Math.abs(reached.vh - reached.railTop - 50) < 2, `${where}: the rail's top is on the screen (${Math.round(reached.railTop)})`);
+                assert.deepEqual([reached.open, reached.styled], [true, 14], `${where}: the rail came on the screen open`);
+                assert.deepEqual([reached.railWide, reached.railHeight, reached.doc], [s.railWide, s.railHeight, s.doc], `${where}: the rail and the page keep their size as it opens`);
+                assert.equal(reached.cls, s.cls, `${where}: nothing shifts as it opens`);
 
                 // The next visit keeps the block's place at this width and is folded again, as tall.
                 const next = await load(p, url(folded)), kept = (next.kept || {})[`w${width}`] || Object.values(next.kept || {})[0] || {};
-                assert.deepEqual([next.open, next.railHeight, next.moreHeight], [false, s.railHeight, touched.moreHeight], `${where}: folded again on the next visit, as tall`);
-                assert.equal((kept['recent-more'] || [])[0], touched.moreHeight, `${where}: the block's open height is kept (${JSON.stringify(next.kept)})`);
+                assert.deepEqual([next.open, next.railHeight, next.moreHeight], [false, s.railHeight, reached.moreHeight], `${where}: folded again on the next visit, as tall`);
+                assert.equal((kept['recent-more'] || [])[0], reached.moreHeight, `${where}: the block's open height is kept (${JSON.stringify(next.kept)})`);
 
                 // A hard swipe down the page shows no folded card, and nothing jumps.
                 await p.evaluate(SAMPLE);
@@ -148,10 +145,9 @@ const MIDDLE = "(() => { const r = document.querySelector('.dir-rail').getBoundi
                 assert.ok(framesWith(down.seen) <= 2, `${where}: a hard swipe down never shows a folded card: ${down.seen}`);
                 assert.equal((await p.evaluate(STATE)).railHeight, s.railHeight, `${where}: the rail is as tall after the swipe`);
 
-                // A hard swipe along the folded rail shows a folded card in two frames at most.
-                await load(p, url(folded));
+                // A hard swipe along the rail, reached from a folded load, shows a folded card in two frames at most.
+                assert.equal((await load(p, url(folded))).open, false, `${where}: folded at the load before the swipe along the rail`);
                 const at2 = await toRail(50);
-                assert.equal((await p.evaluate(STATE)).open, false, `${where}: folded before the swipe along the rail`);
                 await p.evaluate(SAMPLE);
                 await p.send('Input.synthesizeScrollGesture', { x: at2.x, y: at2.y, xDistance: -3000, speed: 6000 }, 30000);
                 await p.evaluate(frame);
@@ -172,7 +168,7 @@ const MIDDLE = "(() => { const r = document.querySelector('.dir-rail').getBoundi
                 assert.ok(!again.folding && again.styled === 14, `${where}: a reload is not folded`);
                 const anchored = await load(q, `${url(folded)}#dir-recent`);
                 assert.ok(!anchored.folding && anchored.styled === 14, `${where}: an address with a #section is not folded`);
-                console.log(`home-fold-chrome ${where}: ok (folded at the load and on the screen, unstyled; folded frames: swipe down ${framesWith(down.seen)} of ${down.frames}, along the rail ${framesWith(along.seen)} of ${along.frames}; shift ${s.cls} vs ${plain.cls})`);
+                console.log(`home-fold-chrome ${where}: ok (folded and unstyled at the load, open on the screen; folded frames: swipe down ${framesWith(down.seen)} of ${down.frames}, along the rail ${framesWith(along.seen)} of ${along.frames}; shift ${s.cls} vs ${plain.cls})`);
             } finally { await p.close(); await q.close(); }
         }
     } finally {

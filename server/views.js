@@ -99,10 +99,11 @@ function home(kinds, counts, entries, q = '') {
  * a 4x slower phone about 200 ms of blocked time in its first 8 s (12-30, bench/1229/without.js on openvibe.directory:
  * blocked 641 → 424 ms without them, control 585), because every restyle of the page styles them too. So they are one
  * block of openvibe-shared's fold (docs/fold.md, the head line shell.page prints): in the HTML whole, drawn when the
- * reader reaches for the rail (public/home.js), scrolls fast toward it, brings it into the rail's view, tabs, finds,
- * prints or is still for 10 s. Where the rail is on the first screen (768 px and wider) it opens before the first paint.
- * The block spans their columns (a subgrid of the rail), so the rail is as wide folded as open; folded, it stretches to
- * the row of the cards shown, and later visits take the height it had open.
+ * rail comes within a quarter of a screen (public/home.js), the reader scrolls fast toward it, tabs, finds, follows a
+ * link to its text, prints or is still for 10 s. Where the rail is on the first screen (768 px and wider) it opens before
+ * the first paint. The block spans their columns (a subgrid of the rail), so the rail is as wide folded as open; folded,
+ * it stretches to the row of the cards shown, which is shorter when the tallest card is a folded one: so it opens before
+ * the rail is on the screen (test/home-rail-open-chrome.test.js).
  */
 const RAIL_SHOWN = 2;
 function rail(entries) {
