@@ -27,10 +27,13 @@ const counts = Object.fromEntries(Object.keys(kinds).map((k) => [k, k === 'sites
 
 // In the page: the rail, the block in it, and what of it a reader could see.
 const STATE = `(() => {
-    const rail = document.querySelector('.dir-rail'), more = rail.querySelector('[data-ov-fold]'), r = rail.getBoundingClientRect(), m = more.getBoundingClientRect();
+    const rail = document.querySelector('.dir-rail'), more = rail.querySelector('[data-ov-fold]'), r = rail.getBoundingClientRect(), m = more.getBoundingClientRect(), footer = document.getElementById('ov-footer');
     return { folding: document.documentElement.hasAttribute('data-ov-folding'), open: !document.documentElement.hasAttribute('data-ov-folding') || more.hasAttribute('data-ov-open'),
         styled: [...more.children].filter((c) => getComputedStyle(c).display !== 'none').length, cards: more.children.length,
-        railTop: r.top, railHeight: Math.round(r.height), railWide: rail.scrollWidth, moreHeight: Math.round(m.height), vh: innerHeight, doc: document.documentElement.scrollHeight,
+        railTop: r.top, railHeight: Math.round(r.height), railWide: rail.scrollWidth, moreHeight: Math.round(m.height), vh: innerHeight,
+        // The page down to the shared footer: the footer is a block of its own (Shared's, guessed 1060 px at 390 and 856 here),
+        // folded or not by where the fonts put it, so the whole page's height is Shared's guess, not this rail's.
+        doc: Math.round(footer.getBoundingClientRect().top + scrollY), footerFolded: document.documentElement.hasAttribute('data-ov-folding') && !footer.hasAttribute('data-ov-open'),
         cls: Math.round(window.__cls * 1000) / 1000, wide: document.documentElement.scrollWidth > document.documentElement.clientWidth,
         kept: (() => { try { return JSON.parse(localStorage.getItem('ov_fold') || '{}')['/'] || null; } catch { return null; } })() };
 })()`;
@@ -52,7 +55,10 @@ const frame = 'new Promise((r) => requestAnimationFrame(() => requestAnimationFr
 const MIDDLE = "(() => { const r = document.querySelector('.dir-rail').getBoundingClientRect(); return Math.round(r.top + r.height / 2 - innerHeight / 2); })()";
 
 (async () => {
-    const html = views.page('Directories', views.home(kinds, counts, entries), '/', []);
+    // A screen between the page and the shared footer puts the footer more than a screen below the first screen at 390, as
+    // the hosted runner's fonts did (12-30: its page was 38 px taller, and the footer stayed folded at its guess), so the
+    // footer's own fold is in play on every machine and the measures below do not depend on the fonts.
+    const html = views.page('Directories', views.home(kinds, counts, entries), '/', []).replace('<footer id="ov-footer"', '<div style="height: 900px"></div><footer id="ov-footer"');
 
     // The served HTML: the first two cards in the rail, the other fourteen in one block that spans their columns, every
     // card there, and nothing else on the home folded by this site.
@@ -99,13 +105,14 @@ const MIDDLE = "(() => { const r = document.querySelector('.dir-rail').getBoundi
                 assert.equal(s.folding, true, `${where}: a fresh visit folds`);
                 assert.equal(plain.folding, false, `${where}: the copy without the head line does not`);
                 assert.equal(s.wide, false, `${where}: no sideways scroll`);
-                assert.deepEqual([s.railWide, s.railHeight, s.doc], [plain.railWide, plain.railHeight, plain.doc], `${where}: the rail and the page are as wide and as tall folded as unfolded`);
+                assert.deepEqual([s.railWide, s.railHeight, s.doc], [plain.railWide, plain.railHeight, plain.doc], `${where}: the rail and the page above the shared footer are as wide and as tall folded as unfolded`);
                 assert.ok(s.cls <= plain.cls + 0.005, `${where}: layout shift at the load ${s.cls} folded, ${plain.cls} unfolded`);
                 if (s.railTop < s.vh) assert.ok(s.open && s.styled === 14, `${where}: the rail is on the first screen, so its block is open`);
                 if (!phone) { console.log(`home-fold-chrome ${where}: ok (rail on the first screen, open)`); continue; }
 
                 // On a phone the rail starts below the first screen and shows two cards: the other fourteen are not styled.
                 assert.ok(s.railTop > s.vh, `${where}: the rail starts below the first screen (${Math.round(s.railTop)})`);
+                assert.equal(s.footerFolded, true, `${where}: the shared footer, more than a screen below, is folded too`);
                 assert.deepEqual([s.open, s.styled, s.cards], [false, 0, 14], `${where}: the fourteen cards off to the side are folded and unstyled`);
 
                 // Brought on the screen at a reading pace (by small steps: a synthesized swipe comes in bursts that Shared's
